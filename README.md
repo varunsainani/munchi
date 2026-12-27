@@ -66,6 +66,17 @@ munchi key code                  # on Ubuntu: use a code instead of a key
 
 Only a fingerprint of each code is kept. `cd relay && npm test` runs the server against a pretend Google.
 
+## Website
+
+`site/` holds the page where other people get Munchi for Windows and Android. It takes `Munchi-Setup.exe` and `Munchi.apk` from the top folder:
+
+```
+laptop/.venv/bin/python site/build.py https://<address of the site>
+cd site && ../relay/node_modules/.bin/wrangler deploy
+```
+
+One stored file may only have 25 MB, so the installer is kept in parts and `site/worker.js` joins them during the download.
+
 ## Set it up on Ubuntu
 
 You need Ubuntu 24.04 with "Ubuntu on Xorg", Google Chrome, `xdotool` and `ffmpeg`.
