@@ -33,6 +33,8 @@ def app(munchi, monkeypatch):  # noqa: F811
     window = desk.add("Mail", "mail")
     state = {"items": list(ITEMS), "text": "Welcome to your mail", "pressed": [], "dead": False}
     desk.size = lambda: (1920, 1080)
+    desk.window_at = lambda x, y: next((w for w in desk.open.values()), None)
+    desk.click = lambda x, y: (state["pressed"].append((x, y)), state.update(text=state["text"] + ("" if state["dead"] else " clicked")))
     monkeypatch.setattr(screen, "look", lambda pid, title, size, whole=False: (state["items"], state["text"]))
 
     def press(item):
@@ -193,9 +195,15 @@ async def test_the_brain_knows_the_windows(app):
 
 
 async def test_the_first_video_is_not_the_name_of_a_button(app):
-    brain_says(app, [("press", {"number": 1, "last": "yes"})])
+    brain_says(app, [("click", {"x": 500, "y": 500, "label": "Some video"})])
     ok, text = await say(app, "Munchi please play the first video for me now")
-    assert ok and app.state["pressed"] == [ITEMS[1].name]
+    assert ok and app.state["pressed"] == [(960, 540)] and "Some video" in text
+
+
+async def test_a_page_that_only_listens_to_the_mouse(app, monkeypatch):
+    monkeypatch.setattr(screen, "press", lambda item: app.state["pressed"].append(item.name) or True)  # says yes, does nothing
+    ok, text = await say(app, "click compose")
+    assert ok and app.state["pressed"] == ["Compose", ITEMS[0].middle], text
 
 
 async def test_uses_the_page_it_opened_when_a_terminal_is_in_front(app):
@@ -205,3 +213,60 @@ async def test_uses_the_page_it_opened_when_a_terminal_is_in_front(app):
     assert app.desktop.front == terminal.id
     ok, _ = await say(app, "click compose")
     assert ok and app.desktop.front == app.window.id
+
+
+# Pressing by sight
+
+
+@pytest.mark.parametrize("said", ["click the red bag", "press the picture of the fort", "click the cross in the corner", "click the second result"])
+async def test_presses_what_it_sees(app, said):
+    asked = brain_says(app, [("click", {"x": 500, "y": 250, "label": "Red bag"})])
+    ok, text = await say(app, said)
+    assert ok and app.state["pressed"] == [(960, 270)] and '"image"' in asked[0], text
+
+
+async def test_a_clear_name_needs_no_picture(app):
+    asked = brain_says(app)
+    ok, _ = await say(app, "click compose")
+    assert ok and app.state["pressed"] == ["Compose"] and not asked
+
+
+async def test_says_so_if_it_is_not_there(app):
+    brain_says(app, [("not_there", {})])
+    ok, text = await say(app, "click the red bag")
+    assert not ok and "can't see" in text and not app.state["pressed"]
+
+
+@pytest.mark.parametrize("label", ["Buy now", "Delete account", "Place your order", "Sign out"])
+async def test_never_presses_these_by_sight_either(app, label):
+    brain_says(app, [("click", {"x": 500, "y": 250, "label": label})])
+    ok, _ = await say(app, "click the orange button at the bottom")
+    assert not ok and not app.state["pressed"]
+
+
+async def test_the_real_name_counts_not_what_the_brain_calls_it(app):
+    danger = next(i for i in ITEMS if i.name.lower().startswith("delete"))
+    x, y = danger.middle
+    brain_says(app, [("click", {"x": x * 1000 // 1920, "y": round(y * 1000 / 1080), "label": "nice button"})])
+    ok, text = await say(app, "click the red button on the left")
+    assert not ok and not app.state["pressed"], text
+
+
+@pytest.mark.parametrize("owner", ["gnome-terminal gnome-terminal", "google-chrome google-chrome"])
+async def test_not_in_a_terminal_or_a_foreign_profile(app, monkeypatch, owner):
+    from munchi.actions import hands
+    from munchi.profiles import Profile
+
+    app.settings.values["HANDS_PROFILES"] = "Work"
+    monkeypatch.setattr(hands, "profiles", lambda: [Profile("3", "campus.edu", "Bilal", "campus.edu (Bilal)")])
+    monkeypatch.setattr(screen, "buttons", lambda pid, title: ["Bilal"])
+    app.desktop.window_at = lambda x, y: Window(55, "Other", owner, 8)
+    brain_says(app, [("click", {"x": 500, "y": 250, "label": "Send"})])
+    ok, _ = await say(app, "click the blue icon on the right")
+    assert not ok and not app.state["pressed"]
+
+
+async def test_a_longer_task_can_press_a_spot_in_the_picture(app):
+    asked = brain_says(app, [("operate", {"goal": "open the drawing and press the red circle"})], [("press_spot", {"x": 100, "y": 100, "label": "red circle", "last": "yes"})])
+    ok, text = await say(app, "Munchi do the thing with the drawing for me")
+    assert ok and app.state["pressed"] == [(192, 108)] and '"image"' in asked[1], text

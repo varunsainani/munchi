@@ -167,6 +167,30 @@ class Desktop:
                     return screen
         return screens[0]
 
+    def box(self, wid: int) -> tuple[int, int, int, int]:
+        """Where a window is: x, y, width, height, without its shadow."""
+        with self._lock:
+            window = self._x.create_resource_object("window", wid)
+            try:
+                size, place = window.get_geometry(), window.translate_coords(self._root, 0, 0)
+                left, right, top, bottom = (list(self._prop(window, "_GTK_FRAME_EXTENTS") or []) + [0] * 4)[:4]
+            except (BadWindow, XError):
+                return 0, 0, 0, 0
+        return -place.x + left, -place.y + top, size.width - left - right, size.height - top - bottom
+
+    def window_at(self, x: int, y: int) -> Window | None:
+        """The window a click there would land in."""
+        for window in self.windows():
+            left, top, width, height = self.box(window.id)
+            if left <= x < left + width and top <= y < top + height and not self.hidden(window.id):
+                return window
+        return None
+
+    def hidden(self, wid: int) -> bool:
+        with self._lock:
+            state = self._prop(self._x.create_resource_object("window", wid), "_NET_WM_STATE") or []
+            return self._atom("_NET_WM_STATE_HIDDEN") in state
+
     def tile(self, wid: int, side: str) -> None:
         area, screen = self.workarea(), self.monitor_of(wid)
         x, y = max(area[0], screen[0]), max(area[1], screen[1])

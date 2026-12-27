@@ -23,6 +23,10 @@ SENDS = re.compile(r"^(?:send|post|publish|share|tweet|reply all|submit)\b", re.
 MAY_SEND = re.compile(r"\b(?:send|post|publish|share|tweet|reply|submit|message|mail|email|write to|tell|comment)\b", re.I)
 log = logging.getLogger("munchi.hands")
 WHOLE_SCREEN = re.compile(r"\b(?:screen|display|desktop|laptop|(?:do|can) you see|you (?:are )?see(?:ing)?|looking at|windows? (?:is|are)|open (?:right )?now)\b", re.I)
+# These words tell how or where a thing is. Its name alone would lead to the wrong one.
+BY_LOOKS = re.compile(
+    r"\b(?:red|blue|green|yellow|orange|black|white|pink|purple|grey|gray|brown|picture|photo|image|icon|logo|thumbnail|arrow|cross|corner|"
+    r"top|bottom|left|right|middle|above|below|under|next to|beside|first|second|third|fourth|fifth|last|cheapest|biggest|smallest|that has|with the|looks like)\b", re.I)
 TERMINAL = re.compile(r"terminal|konsole|xterm|kitty|tilix|alacritty")
 NOT_THERE = re.compile(r"\b(?:not|n't|no)\b.{0,30}\b(?:contain|mention|provide|provided|information|include|list|say|specify|specified|show)", re.I)
 SCREEN_TOO_DARK = 9  # fewer things than this in a Chrome window means its pages are hidden from us
@@ -43,11 +47,16 @@ async def front(ctx) -> Window:
         raise Failed("The terminal is in front, and I don't work in there. Open the window you mean first.")
     window = next((w for w in ctx.desktop.windows() if w.id == window.id), window)
     if is_users_own(window):
-        opened = next((t for t in ctx.recent.things if t.window == window.id and t.details.get("profile")), None)
-        labels = [opened.details["profile"]] if opened else [p.label for p in seen_in(await asyncio.to_thread(screen.buttons, window.pid, window.title), profiles())]
-        if labels and not any(may_work_in(ctx.settings.get("HANDS_PROFILES"), label) for label in labels):
-            raise Failed(f"This is the {labels[0]} profile. I don't press things in there.")
+        await _may_press(ctx, window)
     return window
+
+
+async def _may_press(ctx, window: Window) -> None:
+    """Only in the Chrome profiles the user has listed."""
+    opened = next((t for t in ctx.recent.things if t.window == window.id and t.details.get("profile")), None)
+    labels = [opened.details["profile"]] if opened else [p.label for p in seen_in(await asyncio.to_thread(screen.buttons, window.pid, window.title), profiles())]
+    if labels and not any(may_work_in(ctx.settings.get("HANDS_PROFILES"), label) for label in labels):
+        raise Failed(f"This is the {labels[0]} profile. I don't press things in there.")
 
 
 async def look(ctx, window: Window, just_opened: bool = False, tries: int = 12) -> tuple[list[Item], str]:
@@ -117,26 +126,85 @@ async def fill(ctx, window: Window, item: Item, words: str, enter: bool) -> None
         await ctx.sleep(0.8)
 
 
-@action("Press one button, link, tab or menu in the window in front, by its name.", SCREEN, name=text("the words on it, as the user said them"))
+async def by_sight(ctx, what: str) -> tuple[int, int, str]:
+    """Finds something by looking at the screen, the way a person does. Gives the place and what is written there."""
+    if ctx.settings.get("SEE_SCREEN", "yes").lower() == "no":
+        raise Failed(f"I can't find “{what}” by name.")
+    began, picture = time.monotonic(), await asyncio.to_thread(screen.picture)
+    found = await ctx.brain.point(what, picture) if picture else None
+    if not found:
+        raise Failed(f"I can't see “{what}” on the screen.")
+    width, height = ctx.desktop.size()
+    x, y, label = round(found[0] * width), round(found[1] * height), found[2]
+    log.info("found it by sight in %.1f s", time.monotonic() - began)
+    window = await asyncio.to_thread(ctx.desktop.window_at, x, y)
+    if window and TERMINAL.search(window.app):
+        raise Failed("That is in the terminal, and I don't work in there.")
+    if window and is_users_own(window):
+        await _may_press(ctx, window)
+    return x, y, label
+
+
+async def press_at(ctx, x: int, y: int, label: str, goal: str) -> tuple[str, bool]:
+    """Presses the thing at a place on the screen. Its real name is checked first, whatever the brain called it.
+    Gives its name and whether anything changed."""
+    window = await asyncio.to_thread(ctx.desktop.window_at, x, y)
+    items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size()) if window else ([], "")
+    there = [i for i in items if i.box[0] <= x < i.box[0] + i.box[2] and i.box[1] <= y < i.box[1] + i.box[3]]
+    item = min(there, key=lambda i: i.box[2] * i.box[3], default=None)
+    for name in {label, item.name if item else ""} - {""}:
+        allowed(Item("button", name, (x, y, 1, 1)), goal)
+    before = [(w.id, w.title) for w in ctx.desktop.windows()], screen.fingerprint(items, words)
+    ctx.desktop.click(x, y)
+    name = (item.name if item and item.name else label or "it")[:60]
+    for _ in range(12):
+        await ctx.sleep(0.12)
+        now = _still(ctx, window)
+        if [(w.id, w.title) for w in ctx.desktop.windows()] != before[0] or window and now is None:
+            return name, True
+        if now and screen.fingerprint(*(await asyncio.to_thread(screen.look, now.pid, now.title, ctx.desktop.size()))) != before[1]:
+            return name, True
+    return name, False
+
+
+def _still(ctx, window: Window | None) -> Window | None:
+    return next((w for w in ctx.desktop.windows() if window and w.id == window.id), None)
+
+
+@action(
+    "Press one thing on the screen, by its name or by how it looks: 'compose', 'the red bag', 'the first result', 'the picture of the fort', 'the cross in the corner'. Works in every window.", SCREEN,
+    name=text("what to press, in the user's own words, with everything they said about it"),
+)
 async def click(ctx, name: str) -> str:
     if played := await nth_video(ctx, name):
         return played
-    window = await front(ctx)
-    async with ctx.step(f"Find “{name}”"):
-        found = screen.matching(name, (await look(ctx, window))[0])
-    if not found:  # "the first one" is not a name, so look and decide
-        return await operate(ctx, f"press or open: {name}")
-    async with ctx.step(f"Choose “{name}”"):
-        different = list(dict.fromkeys(item.name for item in found))
+    found, window = [], None
+    try:
+        window = await front(ctx)
+        async with ctx.step(f"Find “{name[:40]}”"):
+            found = [] if BY_LOOKS.search(name) else screen.matching(name, (await look(ctx, window, tries=3))[0])
+    except NeedsHuman:
+        raise
+    except Failed:
+        if window is None and not ctx.brain.ready:
+            raise
+    if found and len({item.name for item in found}) == 1:  # its name is clear, and pressing by name is quickest
         item = found[0]
-        if len(different) > 1:
-            picked = await ctx.ask(f"Which {name}?", [n[:40] for n in different[:5]])
-            item = next(i for i in found if i.name == different[picked])
-    allowed(item, f"send {name}")  # the user named this button, so sending is what they asked for
-    async with ctx.step(f"Press “{item.name[:40]}”"):
-        if not await press(ctx, window, item):
-            raise Failed(f"I pressed “{item.name[:40]}”, but nothing seemed to happen.")
-    return f"Pressed {item.name[:50]}"
+        allowed(item, f"send {name}")  # the user named this button, so sending is what they asked for
+        async with ctx.step(f"Press “{item.name[:40]}”"):
+            done = await press(ctx, window, item)
+            if not done and not SENDS.match(item.name):  # some pages only listen to a real mouse
+                _, done = await press_at(ctx, *item.middle, item.name, f"send {name}")
+            if not done:
+                raise Failed(f"I pressed “{item.name[:40]}”, but nothing seemed to happen.")
+            return f"Pressed {item.name[:50]}"
+    async with ctx.step(f"Look for “{name[:40]}”"):
+        x, y, label = await by_sight(ctx, name)
+    async with ctx.step(f"Press “{(label or name)[:40]}”"):
+        pressed, done = await press_at(ctx, x, y, label, f"send {name}")
+        if not done:
+            raise Failed(f"I pressed “{pressed[:40]}”, but nothing seemed to happen.")
+        return f"Pressed {pressed}"
 
 
 @action(
@@ -152,8 +220,18 @@ async def fill_in(ctx, field: str, words: str, enter: str = "no") -> str:
         blank = [i for i in items if i.kind == "field"]
         if not found and len(blank) == 1:
             found = blank
-        if not found:
-            raise Failed(f"I can't see a field called {field}.")
+        if not found:  # it has no name, but it can be seen
+            x, y, label = await by_sight(ctx, f"the {field} field, to write in it")
+            await press_at(ctx, x, y, label, f"write in {field}")
+            active = ctx.desktop.active()
+            if not active or active.id != window.id:
+                raise Failed(f"I can't see a field called {field}.")
+            if re.search(r"password|passcode|\bpin\b", f"{field} {label}", re.I):
+                raise Failed("I don't touch passwords. Please type that one yourself.")
+            await asyncio.to_thread(ctx.desktop.type, words)
+            if enter == "yes":
+                ctx.desktop.keys("Return")
+            return f"Written in {(label or field)[:40]}"
     async with ctx.step("Write it"):
         await fill(ctx, window, found[0], words, enter == "yes")
     return f"Written in {found[0].name[:40] or field}"
@@ -208,7 +286,9 @@ async def operate(ctx, goal: str) -> str:
         items, words = await look(ctx, window, just_opened=title not in (None, window.title))
         title = window.title
         shown = items[:130]
-        moves = await ctx.brain.next_move(goal, window.title, [describe(i) for i in shown], words, done)
+        # The list of names is quicker. The picture helps where an app names little, or when pressing by name led nowhere.
+        picture = await asyncio.to_thread(screen.picture) if (len(items) < 25 or stuck) and ctx.settings.get("SEE_SCREEN", "yes").lower() != "no" else b""
+        moves = await ctx.brain.next_move(goal, window.title, [describe(i) for i in shown], words, done, picture)
         for turn, (move, args) in enumerate(moves):
             if move == "finished":
                 if turn:
@@ -224,6 +304,21 @@ async def operate(ctx, goal: str) -> str:
                     ctx.desktop.scroll(args.get("way") != "up")
                     await ctx.sleep(0.6)
                 done.append(f"scrolled {args.get('way', 'down')}")
+                break
+            if move == "press_spot":
+                width, height = ctx.desktop.size()
+                x, y, label = round(float(args.get("x", 0)) * width / 1000), round(float(args.get("y", 0)) * height / 1000), str(args.get("label", ""))
+                there = await asyncio.to_thread(ctx.desktop.window_at, x, y)
+                if there and there.id != window.id:
+                    done.append(f"“{label[:40]}” is in another window")
+                    stuck += 1
+                    break
+                async with ctx.step(f"Press “{label[:34]}”"):
+                    label, changed = await press_at(ctx, x, y, label, goal)
+                stuck = 0 if changed else stuck + 1
+                done.append(f"pressed the spot “{label[:60]}” -> {'the screen changed' if changed else 'nothing changed'}")
+                if changed and args.get("last") == "yes" and turn == len(moves) - 1:
+                    return f"Pressed {label}"
                 break
             number = int(args.get("number", -1))
             if not 0 <= number < len(shown):
