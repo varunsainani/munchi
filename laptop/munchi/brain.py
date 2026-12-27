@@ -78,7 +78,7 @@ The small card at the bottom of the picture is Munchi itself, so leave it out. I
 
 def _tool(name: str, about: str, **params) -> dict:
     return {"type": "function", "name": name, "description": about,
-            "parameters": {"type": "object", "properties": params, "required": [k for k in params if k not in ("enter", "last")]}}
+            "parameters": {"type": "object", "properties": params, "required": [k for k in params if k not in ("enter", "last", "instead")]}}
 
 
 MOVES = [
@@ -97,10 +97,10 @@ ALL_DONE = _tool("all_done", "Nothing is left. The whole request is finished.")
 POINT = [
     _tool("click", "Click one place on the screen.", y={"type": "integer", "description": "0 is the top edge, 1000 the bottom edge"}, x={"type": "integer", "description": "0 is the left edge, 1000 the right edge"},
           label={"type": "string", "description": "what is written on the thing there, or what it is if nothing is written"}),
-    _tool("not_there", "The thing is not visible on the screen."),
+    _tool("not_there", "Nothing on the screen fits what the user asked for.", instead={"type": "string", "description": "the most similar thing you do see, in a few words, such as: a pink bag"}),
 ]
 POINT_RULES = """You see a screenshot of a laptop. Click exactly on the middle of what the user asks for. Coordinates run from 0 to 1000 in both directions.
-The green, yellow or red card at the bottom belongs to Munchi itself: never click on it. If the thing is not visible, call `not_there`."""
+The green, yellow or red card at the bottom belongs to Munchi itself: never click on it. Every word counts: for "the red bag" a pink bag or a black one is wrong. If nothing fits, call `not_there`."""
 ANSWER = [_tool("say", "Give the answer.", words={"type": "string"})]
 
 # If a brain is busy or slow, the next one starts as well and the first good answer wins.
@@ -173,7 +173,7 @@ class Brain:
         calls = await self._race(request, PAGE_RULES, ANSWER, lambda calls: "" if calls[0][1].get("words") else "gave no words", picture=picture)
         return str(calls[0][1]["words"]).strip()
 
-    async def point(self, what: str, picture: bytes) -> tuple[float, float, str] | None:
+    async def point(self, what: str, picture: bytes) -> tuple[float, float, str]:
         """Where something is on the screen, as parts of its width and height, and what is written there."""
         def problem(calls):
             name, args = calls[0]
@@ -182,7 +182,9 @@ class Brain:
             return "" if all(isinstance(args.get(k), (int, float)) and 0 <= args[k] <= 1000 for k in ("x", "y")) else "gave no place"
 
         name, args = (await self._race(f"Click on: {what}", POINT_RULES, POINT, problem, picture=picture, sighted=True))[0]
-        return None if name == "not_there" else (args["x"] / 1000, args["y"] / 1000, str(args.get("label", "")))
+        if name == "not_there":
+            raise Failed(f"I can't see “{what}” here." + (f" I do see {args['instead']}." if args.get("instead") else ""))
+        return (args["x"] / 1000, args["y"] / 1000, str(args.get("label", "")))
 
     async def _race(self, request: str, rules: str, toolset: list[dict], problem, audio=None, picture: bytes = b"", sighted: bool = False) -> list[tuple[str, dict]]:
         """Asks the brains one after the other, sooner if one is slow, and takes the first good answer."""
