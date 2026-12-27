@@ -16,6 +16,14 @@ PATIENCE = 60_000
 NO_INTERNET = ("ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_PROXY", "ERR_NETWORK_CHANGED", "ERR_ADDRESS_UNREACHABLE")
 
 
+async def _online() -> bool:
+    try:
+        await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo("www.google.com", 443), 5)
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
 class Browser:
     def __init__(self, headless: bool = False):
         self.headless = headless
@@ -59,8 +67,11 @@ class Browser:
                 if "ERR_ABORTED" in str(error):
                     break  # the site sent us somewhere else, which is fine
                 if attempt == 2 or not any(sign in str(error) for sign in (*NO_INTERNET, "ERR_CONNECTION", "ERR_TIMED_OUT")):
-                    offline = any(sign in str(error) for sign in NO_INTERNET)
-                    raise Failed("There's no internet right now. Say “try again” in a moment." if offline else f"{site} won't open.") from None
+                    if not await _online():
+                        raise Failed("There's no internet right now. Say “try again” in a moment.") from None
+                    if "NAME_NOT_RESOLVED" in str(error):
+                        raise Failed(f"There's no website called {site}.") from None
+                    raise Failed(f"{site} won't open.") from None
                 await ctx.sleep(3)
             finally:
                 slow.cancel()

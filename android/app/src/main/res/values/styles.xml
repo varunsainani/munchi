@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="madder">#8C1C3B</color>
+    <style name="Munchi" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/madder</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
