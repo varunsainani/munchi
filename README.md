@@ -1,6 +1,6 @@
 # Munchi
 
-Speak into your phone, and your Linux laptop does the task.
+Speak into your phone, and your laptop does the task.
 
 A *munshi* is the trusted clerk who writes your letters and keeps your ledger. Munchi is that clerk as a wrist band: no screen, just a button and a microphone. The band is not built yet, so an Android phone takes its place in this prototype.
 
@@ -45,7 +45,15 @@ Pages open as tabs in one Chrome window of its own, and your windows are left al
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
 - **What leaves the laptop.** With a Gemini key, the phone's sound goes to Google's live voice service from the tap that starts listening until the tap that ends it, together with the names of your contacts, the titles of your open windows and what Munchi did last. If that service is away, each sentence goes to Groq or Google on its own. When you ask about the screen, a picture of it and the text of the window in front go to Google. `LIVE=no`, `SEE_SCREEN=no` and `HEAR_ONLINE=no` in the settings turn these off one by one; with the last one all sound stays on the laptop. Free keys may allow the provider to use what is sent to improve its services.
 
-## Set it up
+## Windows
+
+Run `Munchi-Setup.exe`. It needs no administrator. Munchi's window then shows three things to do once: paste a free Google key, scan the code with the phone, and choose the Chrome profile it should use. Afterwards it lives next to the clock.
+
+GitHub builds the installer (`.github/workflows/installer.yml`), installs it on a real Windows computer, starts it like a new user would and speaks to it like a phone. `.github/workflows/windows.yml` runs every test there and works on the real desktop: Notepad, Chrome, tabs, theme, the bar.
+
+Not there yet on Windows: the accent colour, the night light and `munchi mic`.
+
+## Set it up on Ubuntu
 
 You need Ubuntu 24.04 with "Ubuntu on Xorg", Google Chrome, `xdotool` and `ffmpeg`.
 
