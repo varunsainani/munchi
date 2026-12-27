@@ -67,16 +67,26 @@ class Bar(Gtk.Application):
         me.set_wm_hints(flags=Xutil.InputHint | Xutil.StateHint, input=0, initial_state=Xutil.NormalState)
         self._x.sync()
 
-    def _place(self, _) -> None:
-        def put():
-            screen = self._x.screen()
-            me = self._x.create_resource_object("window", self.xid)
-            me.configure(x=(screen.width_in_pixels - WIDTH) // 2, y=screen.height_in_pixels - HEIGHT - GAP, stack_mode=X.Above)
-            self._x.sync()
-            self.window.get_surface().set_input_region(cairo.Region())
-            return False
+    def _place(self, *_) -> None:
+        GLib.timeout_add(60, self._put)
 
-        GLib.timeout_add(60, put)
+    def _put(self) -> bool:
+        """Sits at the bottom of the screen people are looking at: the one with the window in front."""
+        root = self._x.screen().root
+        try:
+            screens = [(m.x, m.y, m.width_in_pixels, m.height_in_pixels) for m in root.xrandr_get_monitors().monitors]
+            front = root.get_full_property(self._x.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+            window = self._x.create_resource_object("window", front.value[0])
+            size, at = window.get_geometry(), window.translate_coords(root, 0, 0)
+            middle = (-at.x + size.width // 2, -at.y + size.height // 2)
+        except Exception:  # noqa: BLE001  no window in front, or it has just closed
+            middle = (0, 0)
+            screens = screens if "screens" in locals() and screens else [(0, 0, self._x.screen().width_in_pixels, self._x.screen().height_in_pixels)]
+        x, y, wide, high = next((s for s in screens if s[0] <= middle[0] < s[0] + s[2] and s[1] <= middle[1] < s[1] + s[3]), screens[0])
+        self._x.create_resource_object("window", self.xid).configure(x=x + (wide - WIDTH) // 2, y=y + high - HEIGHT - GAP, stack_mode=X.Above)
+        self._x.sync()
+        self.window.get_surface().set_input_region(cairo.Region())
+        return False
 
     # Events, from any thread
 
@@ -206,6 +216,8 @@ class Bar(Gtk.Application):
 
     def _wake(self) -> None:
         if not self._ticking:
+            if getattr(self, "xid", None):
+                self._put()  # a projector may have been plugged in since last time
             self._ticking, self._last = True, time.monotonic()
             GLib.timeout_add(25, self._tick)
 

@@ -140,7 +140,7 @@ async def play_more(ctx, which: str, profile: str = "") -> str:
     query, seen = last.details["query"], last.details["seen"]
     video = (last.details["video"], last.name)
     if which == "another":
-        async with ctx.step(f"Find another {query}"):
+        async with ctx.step("Find another one like it"):
             fresh = [v for v in await find_videos(query) if v[0] not in seen]
         if not fresh:
             raise Failed(f"I've played everything I found for {query}.")
@@ -171,6 +171,11 @@ async def open_again(ctx, what: str = "", profile: str = "") -> str:
     last = ctx.recent.last(*([kinds] if kinds else ["video", "site", "app", "file", "document"]))
     if not last:
         raise Failed("I haven't opened anything yet.")
+    if last.window in ctx.open_windows() and not profile:  # it was never closed, so bring it back
+        ctx.desktop.activate(last.window)
+        if last.kind == "video" and (paused := [p for p in players() if p.name == ctx.last_player and not p.playing]):
+            tell_player(paused[0], "Play")
+        return f"{last.name[:60]} is in front again"
     if last.kind == "video":
         return await _play(ctx, (last.details["video"], last.name), last.details["query"], usual(ctx, profile) or last.details.get("profile", ""), last.details["seen"])
     if last.kind == "app":

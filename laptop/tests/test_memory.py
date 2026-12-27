@@ -173,7 +173,9 @@ async def test_it_moves_on_with_the_conversation(talk):
 async def test_profile_conversation(talk):
     await talk("open youtube")
     assert await talk("open it in my nadia profile") == "youtube is open in your Nadia Example profile", "a name fits before a person does"
-    assert "in your Nadia Example profile" in await talk("open it again")
+    assert await talk("open it again") == "youtube is in front again", "it was never closed"
+    await talk("close it")
+    assert await talk("reopen it") == "youtube is open in your Nadia Example profile", "it comes back where it was"
     assert "From now on" in await talk("always use my work profile")
     assert await talk("play lofi music") == "Playing lofi music number 1 in your Work profile"
     assert "in your Work profile" in await talk("play another one")

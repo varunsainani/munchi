@@ -6,6 +6,7 @@ munchi my-chrome  let Munchi press things in your own Chrome too
 munchi contact    add someone Munchi may message
 munchi key        add a key safely: gemini, groq, whatsapp, email or name
 munchi check      see what is set up
+munchi ready      run this just before you present
 munchi try "..."  run one command without the phone"""
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import quote
 
 from . import config
@@ -24,7 +26,7 @@ from . import config
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "ready", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
@@ -35,7 +37,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
     {"run": lambda: run(settings, not args.no_bar), "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
-     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "key": lambda: key(args.words),
+     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
 
@@ -204,6 +206,12 @@ def check(settings) -> None:
     print("\nSettings:", config.settings_path())
 
 
+def ready(settings) -> None:
+    from .ready import report
+
+    sys.exit(0 if asyncio.run(report(settings)) else 1)
+
+
 def run(settings, with_bar: bool, one: str = "") -> None:
     show, bar = (lambda event: None), None
     if with_bar:
@@ -233,10 +241,14 @@ def run(settings, with_bar: bool, one: str = "") -> None:
 
     def background():
         try:
-            result["ok"] = asyncio.run(work())
-        except Exception:
-            logging.exception("Munchi stopped")
-            result["ok"] = False
+            for attempt in range(1 if one else 20):
+                try:
+                    result["ok"] = asyncio.run(work())
+                    break
+                except Exception:  # noqa: BLE001  whatever happens in front of people, come back
+                    logging.exception("Munchi stumbled and is starting again")
+                    result["ok"] = False
+                    time.sleep(min(attempt + 1, 5))
         finally:
             from gi.repository import GLib
 

@@ -43,7 +43,7 @@ class Munchi:
         self.ear: Ear | None = None
         self.listening = False
         self.learning: list[np.ndarray] | None = None
-        self._finishing = False
+        self._strangers = 0
         self._quiet = Quiet()
         self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
@@ -52,6 +52,7 @@ class Munchi:
     async def run(self) -> None:
         names = [n for c in self.settings.contacts for n in (c.name, *c.also)]
         self.emit({"t": "state", "s": "starting"})
+        self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial)
         self.emit({"t": "state", "s": "idle"})
@@ -181,10 +182,13 @@ class Munchi:
             return await self._learn()
         heard = await self.ear.finish()
         if not heard.is_owner:
-            self._no("That didn't sound like you, so I ignored it.")
+            self._strangers += 1
+            self._no("That didn't sound like you, so I ignored it." if self._strangers < 2 else
+                     "Still not your voice. If it is you, choose “Listen to anyone” in the app's settings.")
         elif not heard.text:
             self._no("I didn't hear anything. Tap and speak again.")
         else:
+            self._strangers = 0
             log.info("heard: %s", heard.text)
             self.emit({"t": "heard", "text": heard.text})
             self.runner.begin(heard.text, heard.audio)
@@ -231,6 +235,20 @@ class Munchi:
             if abs(at[0] - start[0]) + abs(at[1] - start[1]) > MOUSE_NUDGE:
                 self.runner.stop("You moved the mouse, so I stopped", only_screen=True)
                 start = None
+
+
+def stay_awake():
+    """Keeps the screen on while Munchi runs. The returned connection holds the request, so it ends with Munchi."""
+    from gi.repository import Gio, GLib
+
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Inhibit",
+                      GLib.Variant("(susu)", ("Munchi", 0, "Munchi is listening", 4 | 8)), None, Gio.DBusCallFlags.NONE, 3000)
+        return bus
+    except GLib.Error as error:
+        log.warning("the screen may turn off: %s", error.message)
+        return None
 
 
 class Quiet:

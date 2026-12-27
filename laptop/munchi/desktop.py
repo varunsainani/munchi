@@ -142,8 +142,36 @@ class Desktop:
         screen = self._x.screen()
         return tuple(area[:4]) if area is not None and len(area) >= 4 else (0, 0, screen.width_in_pixels, screen.height_in_pixels)
 
+    def monitors(self) -> list[tuple[int, int, int, int]]:
+        """Every screen as x, y, width, height. A projector may be a second one."""
+        with self._lock:
+            try:
+                found = [(m.x, m.y, m.width_in_pixels, m.height_in_pixels) for m in self._root.xrandr_get_monitors().monitors]
+            except (XError, AttributeError):
+                found = []
+        return found or [(0, 0, *self.size())]
+
+    def monitor_of(self, wid: int | None) -> tuple[int, int, int, int]:
+        """The screen a window is on, or the first one."""
+        screens = self.monitors()
+        if wid:
+            with self._lock:
+                try:
+                    window = self._x.create_resource_object("window", wid)
+                    size, at = window.get_geometry(), window.translate_coords(self._root, 0, 0)
+                    x, y = -at.x + size.width // 2, -at.y + size.height // 2
+                except (BadWindow, XError):
+                    return screens[0]
+            for screen in screens:
+                if screen[0] <= x < screen[0] + screen[2] and screen[1] <= y < screen[1] + screen[3]:
+                    return screen
+        return screens[0]
+
     def tile(self, wid: int, side: str) -> None:
-        x, y, width, height = self.workarea()
+        area, screen = self.workarea(), self.monitor_of(wid)
+        x, y = max(area[0], screen[0]), max(area[1], screen[1])
+        width = min(area[0] + area[2], screen[0] + screen[2]) - x
+        height = min(area[1] + area[3], screen[1] + screen[3]) - y
         half = width // 2
         with self._lock:
             self._state(wid, False, "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ")

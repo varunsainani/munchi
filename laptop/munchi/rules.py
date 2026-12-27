@@ -25,7 +25,7 @@ POLITE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|hello)\s+)?(?:munchi|munchie|munshi|monkey)?[\s,.!]*"
     r"(?:(?:please|kindly|now|so|um+|uh+|can you|could you|will you|would you|i want you to|i want to|i need you to)[\s,]+)*", re.I)
 VERBS = (r"(?:open|launch|start|close|play|pause|set|turn|switch|change|search|google|send|write|make|take|lock|mute|unmute|"
-         r"remind|show|go|increase|decrease|raise|lower|minimi[sz]e|maximi[sz]e|type|scroll|save|add|undo)")
+         r"remind|show|tell me|check|click|press|bring|put|move|read|resume|go|increase|decrease|raise|lower|minimi[sz]e|maximi[sz]e|type|scroll|save|add|undo)")
 NEXT_TASK = re.compile(rf"[\s,.]+(?:and\s+then|and\s+also|then|and|also)\s+(?={VERBS}\b)", re.I)
 APP = r"(?:whats\s?app|wp|watsapp)"
 SAYING = r"(?:\s*[,:]?\s*(?:saying|that says|that said|to say|telling (?:him|her|them)|tell (?:him|her|them)|and say|say|that|with(?: the)? (?:message|text))\b[\s,:]*(?:that\s+)?|\s*[:,]\s*)"
@@ -198,6 +198,8 @@ _FIXED = {"dark", "light", "switch", "down", "mute", "unmute", "wifi", "bluetoot
 def _level(kind: str):
     def build(m):
         words, n = m[0], re.search(r"\d+", m[0])
+        if re.search(r"\b(?:and|then)\b", words):
+            return None  # there is a second task in there
         percent = {"percent": int(n[0])} if n else {}
         if re.search(r"\b(full|maximum|max)\b", words):
             return kind, {"change": "set", "percent": 100}
@@ -302,7 +304,7 @@ RULES: list[tuple[str, object]] = [
     (r"(?:take|capture) (?:a |the )?screen ?shot(?: of .*)?|screen ?shot", lambda m: ("take_screenshot", {})),
     (r"(?:what(?:'s| is) the time|what time is it|tell me the time)(?: now)?", lambda m: ("tell", {"what": "time"})),
     (r"what(?:'s| is) (?:the |today's )?(?:date|day)(?: today)?|what day is it(?: today)?", lambda m: ("tell", {"what": "date"})),
-    (r"(?:how much|what(?:'s| is)(?: the| my)?|check(?: the| my)?) battery.*", lambda m: ("tell", {"what": "battery"})),
+    (r"(?:(?:how much|what(?:'s| is)|check|tell me|show me)(?: the| my| about the)? )?battery(?: level| percentage| status| left| life)?(?: is)?(?: left| now| at)?", lambda m: ("tell", {"what": "battery"})),
     (r"(?:show|go to) (?:the |my )?desktop|(?:hide|minimi[sz]e) (?:all(?: the)?|everything|all windows|all the windows)", lambda m: ("show_desktop", {})),
     (r"undo (?:that|it|the last (?:one|change|thing|setting))|(?:put|change) it back", lambda m: ("undo_last", {})),
     # Windows
@@ -330,7 +332,7 @@ RULES: list[tuple[str, object]] = [
      lambda m: ("play_more", {"which": "same"})),
     (r"(?:play |put on |give me )?(?:another|a different|some other|one more)(?: (?:one|song|video|music|track))?|(?:play )?something else|(?:skip|change) (?:this|the|that) (?:song|video|music|one)|next one|play the next one|i don't like (?:this|that|it)(?: song| one| video)?",
      lambda m: ("play_more", {"which": "another"})),
-    (rf"(?:open|reopen|start|show me) (?P<n>{IT}|the (?P<w>video|website|page|app|file|document|letter))(?: again| back up| once more)|reopen (?:the |my )?(?P<w2>.+)",
+    (rf"(?:open|reopen|start|show me) (?P<n>{IT}|the (?P<w>video|music|song|website|page|app|file|document|letter))(?: again| back up| once more)|reopen (?:the |my )?(?P<w2>.+)",
      lambda m: ("open_again", {"what": m["w"] or m["w2"]} if m["w"] or m["w2"] else {})),
     (r"(?P<x>pause|resume|continue)(?: (?:the |this |that )?(?:music|video|song|track|lofi|it|that|playing))?|play (?:the )?(?:music|video)|(?:play|start|un ?pause) (?:it|that)|stop (?:the )?(?:music|video|song)",
      lambda m: ("media", {"what": "pause" if m["x"] == "pause" or m[0].startswith("stop") else "play"})),

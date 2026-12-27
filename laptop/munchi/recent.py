@@ -40,7 +40,7 @@ class Thing:
 class Recent:
     def __init__(self):
         self.things: deque[Thing] = deque(maxlen=40)
-        self.talk: deque[tuple[float, str, str, bool]] = deque(maxlen=6)
+        self.talk: deque[tuple[float, str, str, bool]] = deque(maxlen=14)
 
     def add(self, kind: str, name: str, window: int = 0, **details) -> Thing:
         """Newest first. Doing the same thing again moves it to the front."""
@@ -89,7 +89,7 @@ class Recent:
         points_back = bool(re.search(r"\b(?:it|that|this|same|again|him|her|them|there|other|another|instead|also|too|last|previous|back|earlier)\b", words, re.I))
         lines = []
         for at, said, result, ok in self.talk:
-            if now - at < 15 * 60:
+            if now - at < 30 * 60:
                 private = re.match(r"(?:.*\b)?(?:message|msg|text|mail|email|tell)\b", said, re.I) and not points_back
                 lines.append(f"- user: {'(a message)' if private else said[:160]} -> {'done' if ok else 'failed'}: {result[:90]}")
         things = [t.said_as() for t in list(self.things)[:6] if now - t.at < KEEP_SECONDS]
