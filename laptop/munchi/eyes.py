@@ -19,6 +19,8 @@ else:
 
 
 def serve() -> None:
+    if sys.stdin is None or sys.stdout is None:  # a packed Windows program has none until it opens them itself
+        sys.stdin, sys.stdout = open(0, encoding="utf-8"), open(1, "w", encoding="utf-8")
     for stream in (sys.stdin, sys.stdout):
         stream.reconfigure(encoding="utf-8")
     kept: dict[int, list[Item]] = {}

@@ -28,13 +28,21 @@ class _Cloth(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setWindowTitle("Munchi")
+        self.fit = 1.0
         self.setFixedSize(WIDTH, HEIGHT)
+
+    def fit_into(self, room: int) -> None:
+        """On a small screen the whole bar gets smaller."""
+        fit = min(1.0, room / WIDTH)
+        if fit != self.fit:
+            self.fit = fit
+            self.setFixedSize(round(WIDTH * fit), round(HEIGHT * fit))
 
     def paintEvent(self, _) -> None:  # noqa: N802  Qt's name
         sharp = self.devicePixelRatioF()
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, round(WIDTH * sharp), round(HEIGHT * sharp))
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, round(self.width() * sharp), round(self.height() * sharp))
         cr = cairo.Context(surface)
-        cr.scale(sharp, sharp)
+        cr.scale(sharp * self.fit, sharp * self.fit)
         paint.draw(cr, self.bar.model, time.monotonic(), list(self.bar.strips.values()))
         surface.flush()
         image = QImage(surface.get_data(), surface.get_width(), surface.get_height(), surface.get_stride(), QImage.Format_ARGB32_Premultiplied)
@@ -92,7 +100,8 @@ class Bar(Stage):
         elif here := QGuiApplication.screenAt(QCursor.pos()):
             screen = here
         area = screen.availableGeometry()
-        self.cloth.move(area.x() + (area.width() - WIDTH) // 2, area.y() + area.height() - HEIGHT - GAP)
+        self.cloth.fit_into(area.width())
+        self.cloth.move(area.x() + (area.width() - self.cloth.width()) // 2, area.y() + area.height() - self.cloth.height() - GAP)
 
     def redraw(self) -> None:
         self.cloth.update()

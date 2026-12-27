@@ -117,6 +117,12 @@ def contacts_path() -> Path:
     return CONFIG_DIR / "contacts.json"
 
 
+def _relay_inside() -> str:
+    """The downloadable Munchi brings the address of its relay along."""
+    inside = Path(__file__).with_name("relay.txt")
+    return inside.read_text().strip() if inside.exists() else ""
+
+
 def load() -> Settings:
     _private_dir(CONFIG_DIR)
     _private_dir(DATA_DIR)
@@ -124,7 +130,8 @@ def load() -> Settings:
         _write_private(settings_path(), SETTINGS_TEMPLATE.encode())
     if not contacts_path().exists():
         _write_private(contacts_path(), b"[]\n")
-    values = parse_env(settings_path().read_text())
+    values = parse_env(settings_path().read_text(encoding="utf-8"))
+    values["RELAY_URL"] = values.get("RELAY_URL") or _relay_inside()
     contacts = [
         Contact(
             name=str(row["name"]),
@@ -132,7 +139,7 @@ def load() -> Settings:
             email=str(row.get("email", "")).strip(),
             also=[str(a) for a in row.get("also", [])],
         )
-        for row in json.loads(contacts_path().read_text() or "[]")
+        for row in json.loads(contacts_path().read_text(encoding="utf-8") or "[]")
         if row.get("name")
     ]
     return Settings(values, contacts)
@@ -142,7 +149,7 @@ def save_value(key: str, value: str) -> None:
     """Changes one line of the private settings file and leaves the rest alone."""
     if "\n" in value or "\r" in value:
         raise ValueError("A setting must be a single line.")
-    lines, line = settings_path().read_text().splitlines(), f"{key}={value}"
+    lines, line = settings_path().read_text(encoding="utf-8").splitlines(), f"{key}={value}"
     spots = [i for i, old in enumerate(lines) if re.match(rf"\s*{key}\s*=", old)]
     if spots:
         lines[spots[0]] = line
@@ -152,7 +159,7 @@ def save_value(key: str, value: str) -> None:
 
 
 def save_contact(contact: Contact) -> None:
-    rows = json.loads(contacts_path().read_text() or "[]")
+    rows = json.loads(contacts_path().read_text(encoding="utf-8") or "[]")
     rows = [r for r in rows if r.get("name", "").lower() != contact.name.lower()]
     rows.append(
         {"name": contact.name, "whatsapp": contact.whatsapp, "email": contact.email, "also": contact.also}

@@ -1,0 +1,260 @@
+"""Munchi's own window on Windows: the free key, the phone, the Chrome profile, and how things stand.
+
+The bar shows what Munchi does. This window is for setting it up once, and can be closed
+afterwards. The small red band next to the clock brings it back.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import webbrowser
+import winreg
+from pathlib import Path
+
+import qrcode
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
+
+from .. import config
+from ..profiles import profiles
+from .text import _families
+
+MADDER, MARIGOLD, INDIGO, COTTON, PISTA, INK, LEAF = "#8C1C3B", "#F6A82B", "#163161", "#FFF4E3", "#CCE3A7", "#2B0B18", "#214F2E"
+KEY_PAGE = "https://aistudio.google.com/apikey"
+AUTOSTART = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+LOOK = f"""
+QWidget#home {{ background: {COTTON}; }}
+QLabel {{ color: {INK}; font-family: 'Anek Latin'; font-size: 16px; }}
+QLabel#name {{ color: {MADDER}; font-family: 'Rozha One'; font-size: 44px; }}
+QLabel#head {{ font-size: 19px; font-weight: 600; }}
+QLabel#small {{ font-size: 13px; }}
+QFrame#cloth {{ background: {MADDER}; border: 2px dashed {MARIGOLD}; border-radius: 22px; }}
+QFrame#cloth QLabel {{ color: {COTTON}; }}
+QLineEdit, QComboBox {{ background: white; color: {INK}; border: 2px solid {INDIGO}; border-radius: 10px; padding: 8px 12px; font-family: 'Anek Latin'; font-size: 15px; }}
+QLineEdit:focus, QComboBox:focus {{ border-color: {MARIGOLD}; }}
+QPushButton {{ background: {INDIGO}; color: {COTTON}; border: none; border-radius: 10px; padding: 10px 18px; font-family: 'Anek Latin'; font-size: 15px; font-weight: 600; }}
+QPushButton:hover {{ background: {MADDER}; }}
+QPushButton:focus {{ outline: none; border: 2px solid {MARIGOLD}; }}
+QPushButton#quiet {{ background: transparent; color: {MADDER}; text-decoration: underline; padding: 6px 0; }}
+QCheckBox {{ color: {INK}; font-family: 'Anek Latin'; font-size: 15px; spacing: 10px; }}
+"""
+
+
+def band_icon(colour: str = MADDER) -> QIcon:
+    """The band as a small picture: a ring of thread around a knot."""
+    picture = QPixmap(64, 64)
+    picture.fill(Qt.transparent)
+    pen = QPainter(picture)
+    pen.setRenderHint(QPainter.Antialiasing)
+    pen.setPen(QPen(QColor(colour), 9))
+    pen.drawEllipse(QRectF(8, 8, 48, 48))
+    pen.setPen(Qt.NoPen)
+    pen.setBrush(QColor(MARIGOLD))
+    pen.drawEllipse(QRectF(22, 22, 20, 20))
+    pen.end()
+    return QIcon(picture)
+
+
+def code_picture(words: str, side: int = 232) -> QPixmap:
+    code = qrcode.QRCode(border=2)
+    code.add_data(words)
+    rows = code.get_matrix()
+    picture = QPixmap(side, side)
+    picture.fill(QColor("white"))
+    pen, cell = QPainter(picture), side / len(rows)
+    pen.setPen(Qt.NoPen)
+    pen.setBrush(QColor(INK))
+    for y, row in enumerate(rows):
+        for x, dark in enumerate(row):
+            if dark:
+                pen.drawRect(QRectF(x * cell, y * cell, cell + 0.4, cell + 0.4))
+    pen.end()
+    return picture
+
+
+def starts_with_windows() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART) as key:
+            return bool(winreg.QueryValueEx(key, "Munchi")[0])
+    except OSError:
+        return False
+
+
+def start_with_windows(on: bool) -> None:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, AUTOSTART, 0, winreg.KEY_SET_VALUE) as key:
+        if on:
+            program = f'"{sys.executable}" --quiet' if getattr(sys, "frozen", False) else f'"{sys.executable}" -m munchi --quiet'
+            winreg.SetValueEx(key, "Munchi", 0, winreg.REG_SZ, program)
+        else:
+            try:
+                winreg.DeleteValue(key, "Munchi")
+            except FileNotFoundError:
+                pass
+
+
+class Home(QWidget):
+    told = Signal(dict)
+    checked = Signal(str, str)
+
+    def __init__(self, settings, pair_link, leave):
+        super().__init__(None)
+        _families()
+        self.settings, self.pair_link, self.leave = settings, pair_link, leave
+        self.setObjectName("home")
+        self.setWindowTitle("Munchi")
+        self.setWindowIcon(band_icon())
+        self.setStyleSheet(LOOK)
+        self.told.connect(self._hear)
+        self.checked.connect(self._key_checked)
+        page = QHBoxLayout(self)
+        page.setContentsMargins(34, 28, 34, 28)
+        page.setSpacing(34)
+        page.addLayout(self._left(), 1)
+        page.addWidget(self._right())
+        self.tray = QSystemTrayIcon(band_icon(), self)
+        menu = QMenu()
+        menu.addAction("Open Munchi", self.bring)
+        menu.addAction("Quit", self.leave)
+        self.tray.setContextMenu(menu)
+        self._menu = menu  # Windows only borrows it
+        self.tray.setToolTip("Munchi")
+        self.tray.activated.connect(lambda why: self.bring() if why == QSystemTrayIcon.Trigger else None)
+        self.tray.show()
+        self._show_key()
+
+    # What is on it
+
+    def _label(self, text: str, name: str = "", wrap: bool = True) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(name)
+        label.setWordWrap(wrap)
+        return label
+
+    def _left(self) -> QVBoxLayout:
+        side = QVBoxLayout()
+        side.setSpacing(10)
+        side.addWidget(self._label("Munchi", "name"))
+        side.addWidget(self._label("Speak into your phone. This computer does it."))
+        side.addSpacing(10)
+        side.addWidget(self._label("Your free Google key", "head"))
+        self.key_state = self._label("")
+        side.addWidget(self.key_state)
+        row = QHBoxLayout()
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setPlaceholderText("Paste the key here")
+        self.key.returnPressed.connect(self._save_key)
+        self.save = QPushButton("Save key")
+        self.save.clicked.connect(self._save_key)
+        row.addWidget(self.key, 1)
+        row.addWidget(self.save)
+        side.addLayout(row)
+        get = QPushButton("Get a free key from Google")
+        get.setObjectName("quiet")
+        get.setCursor(Qt.PointingHandCursor)
+        get.clicked.connect(lambda: webbrowser.open(KEY_PAGE))
+        side.addWidget(get, 0, Qt.AlignLeft)
+        side.addSpacing(6)
+        side.addWidget(self._label("Chrome profile Munchi works in", "head"))
+        self.profile = QComboBox()
+        known = [p.label for p in profiles()]
+        self.profile.addItems(known or ["Install Google Chrome first"])
+        now = self.settings.get("CHROME_PROFILE") or self.settings.get("HANDS_PROFILES").split("|")[0].strip()
+        if now in known:
+            self.profile.setCurrentText(now)
+        elif known:
+            self._choose(known[0])
+        self.profile.textActivated.connect(self._choose)
+        side.addWidget(self.profile)
+        side.addSpacing(6)
+        self.auto = QCheckBox("Start Munchi with Windows")
+        self.auto.setChecked(starts_with_windows())
+        self.auto.toggled.connect(start_with_windows)
+        side.addWidget(self.auto)
+        side.addStretch(1)
+        side.addWidget(self._label(
+            "While Munchi listens, the sound from your phone goes to Google, and so does a picture of the screen when you ask what is on it. It never deletes, pays or types passwords.", "small"))
+        return side
+
+    def _right(self) -> QFrame:
+        cloth = QFrame()
+        cloth.setObjectName("cloth")
+        cloth.setFixedWidth(320)
+        inside = QVBoxLayout(cloth)
+        inside.setContentsMargins(26, 24, 26, 24)
+        inside.setSpacing(12)
+        self.phone = self._label("Connect your phone", "head")
+        inside.addWidget(self.phone)
+        code = QLabel()
+        code.setPixmap(code_picture(self.pair_link()))
+        inside.addWidget(code, 0, Qt.AlignHCenter)
+        self.hint = self._label("Open Munchi on your phone, tap “Scan the code” and point it here. Nobody else should see this code: it controls this computer.")
+        inside.addWidget(self.hint)
+        inside.addStretch(1)
+        self.state = self._label("Starting", "small")
+        inside.addWidget(self.state)
+        return cloth
+
+    # What happens
+
+    def _choose(self, label: str) -> None:
+        for name in ("CHROME_PROFILE", "HANDS_PROFILES"):
+            self.settings.values[name] = label
+            config.save_value(name, label)
+
+    def _show_key(self) -> None:
+        there = self.settings.has("GEMINI_API_KEY")
+        self.key_state.setText("Your key works and stays on this computer." if there else "Munchi needs it to understand you. It costs nothing.")
+        self.key.setPlaceholderText("Paste another key to change it" if there else "Paste the key here")
+
+    def _save_key(self) -> None:
+        typed = self.key.text().strip()
+        if not typed:
+            return
+        self.save.setEnabled(False)
+        self.key_state.setText("Checking the key with Google")
+
+        def check():
+            from ..__main__ import key_problem
+
+            self.checked.emit(typed, key_problem("GEMINI_API_KEY", typed))
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _key_checked(self, typed: str, problem: str) -> None:
+        self.save.setEnabled(True)
+        if problem:
+            self.key_state.setText(problem)
+            return
+        self.settings.values["GEMINI_API_KEY"] = typed
+        config.save_value("GEMINI_API_KEY", typed)
+        self.key.clear()
+        self._show_key()
+
+    def tell(self, event: dict) -> None:
+        """What Munchi reports, from any thread."""
+        if event.get("t") in ("phone", "model", "state"):
+            self.told.emit(event)
+
+    def _hear(self, event: dict) -> None:
+        if event["t"] == "phone":
+            on = event["on"]
+            self.phone.setText("Your phone is connected" if on else "Connect your phone")
+            self.hint.setText("Tap the big button on it and speak. You can close this window: Munchi stays next to the clock." if on
+                              else "Open Munchi on your phone, tap “Scan the code” and point it here. Nobody else should see this code: it controls this computer.")
+        elif event["t"] == "model":
+            self.state.setText(f"Fetching the speech model: {round(event['part'] * 100)}%. You can use Munchi already." if event["part"] < 1 else "Ready")
+        elif event.get("j") is None and event["s"] in ("starting", "idle"):
+            self.state.setText("Starting" if event["s"] == "starting" else "Ready")
+
+    def bring(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event) -> None:  # noqa: N802  Qt's name
+        event.ignore()
+        self.hide()

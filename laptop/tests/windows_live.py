@@ -174,8 +174,8 @@ def _():
     said = []
 
     async def work():
-        for words in ("what is 25 times 16", "open notepad", "put it on the right side", "close it", "open wikipedia and look for Karachi", "open github in another tab", "close everything you opened",
-                      "open the calculator", "switch to dark mode", "undo that", "take a screenshot", "write a note that the test ran"):
+        for words in ("what is 25 times 16", "open the calculator", "put it on the right side", "close it", "open wikipedia and look for Karachi", "open github in another tab", "close everything you opened",
+                      "open notepad", "switch to dark mode", "undo that", "take a screenshot", "write a note that the test ran"):
             began = time.monotonic()
             job = runner.begin(words)
             if job:
@@ -189,6 +189,35 @@ def _():
     good = sum(ok for ok, _ in said)
     assert good == len(said), f"{good} of {len(said)}"
     return f"{good} of {len(said)}"
+
+
+@step("the start window")
+def _():
+    import subprocess
+
+    code = """
+import sys, time
+from pathlib import Path
+from PySide6.QtCore import QTimer
+from munchi import config, host
+from munchi.__main__ import pair_link
+from munchi.bar import Bar
+from munchi.desktop import Desktop
+from munchi.windows.home import Home
+settings = config.load()
+bar = Bar()
+home = Home(settings, lambda: pair_link(settings), bar.leave)
+home.bring()
+where, desk = Path(sys.argv[1]), Desktop()
+QTimer.singleShot(1200, lambda: host.save_picture(where / "home 1.png", desk))
+QTimer.singleShot(1500, lambda: (home.tell({"t": "phone", "on": True, "via": "internet"}), home.tell({"t": "model", "part": 0.42})))
+QTimer.singleShot(2400, lambda: host.save_picture(where / "home 2.png", desk))
+QTimer.singleShot(2800, bar.leave)
+sys.exit(bar.run([]))
+"""
+    done = subprocess.run([sys.executable, "-c", code, str(PICTURES)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-1500:]
+    return "shown"
 
 
 @step("the bar")

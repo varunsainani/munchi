@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ log = logging.getLogger("munchi.hear")
 RATE = 16000
 SHORTEST = RATE // 4
 SPEECH = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+MODEL_FILES = ("tokens.txt", "bpe.vocab", "encoder.int8.onnx", "encoder.int8.weights", "decoder.int8.onnx", "joiner.int8.onnx")
+MODEL_ADDRESS = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SPEECH}.tar.bz2"
 ALWAYS_LISTEN_FOR = (
     "Munchi", "WhatsApp", "YouTube", "udhaar", "do not disturb", "screenshot", "Wikipedia", "Daraz", "qawwali", "Pakistan", "Karachi", "Lahore", "Islamabad",
     "Hyderabad", "Peshawar", "Quetta", "Multan", "Sindh", "Punjab", "Urdu", "Sindhi", "Tamil",
@@ -62,10 +65,50 @@ def even_out(audio: np.ndarray) -> np.ndarray:
     return audio * min(0.5 / loud, 12) if 0 < loud < 0.35 else audio
 
 
+def model_is_here() -> bool:
+    return all((MODELS_DIR / SPEECH / name).exists() for name in MODEL_FILES)
+
+
+def fetch_model(progress: Callable[[float], None] = lambda part: None) -> None:
+    """Brings the speech model, about 460 MB. A download that breaks off goes on where it stopped."""
+    import tarfile
+
+    import httpx
+
+    if model_is_here():
+        return
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    half = MODELS_DIR / f"{SPEECH}.part"
+    with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=15)) as client:
+        for attempt in range(8):
+            have = half.stat().st_size if half.exists() else 0
+            try:
+                with client.stream("GET", MODEL_ADDRESS, headers={"Range": f"bytes={have}-"} if have else {}) as reply:
+                    if reply.status_code == 416:  # it was already complete
+                        break
+                    reply.raise_for_status()
+                    have = have if reply.status_code == 206 else 0
+                    whole = have + int(reply.headers.get("content-length", 0))
+                    with half.open("ab" if have else "wb") as file:
+                        for piece in reply.iter_bytes(1 << 18):
+                            file.write(piece)
+                            have += len(piece)
+                            progress(have / whole if whole else 0)
+                break
+            except httpx.HTTPError:
+                if attempt == 7:
+                    raise
+                time.sleep(3 + attempt * 4)
+    with tarfile.open(half, "r:bz2") as packed:
+        packed.extractall(MODELS_DIR, filter="data")
+    half.unlink()
+
+
 class Ear:
     def __init__(self, names: list[str] = (), on_partial: Callable[[str], Awaitable[None]] | None = None, online: OnlineEars | None = None):
         self.on_partial, self.online = on_partial, online
-        self._speech = self._load(names)
+        self._names = names
+        self._speech = self._load(names) if model_is_here() else None  # it may still be on its way
         self._read = ThreadPoolExecutor(1, "munchi-read")
         self._raw: list[np.ndarray] = []
         self._partials: asyncio.Task | None = None
@@ -80,7 +123,18 @@ class Ear:
             model_type="nemo_transducer", num_threads=4, decoding_method="modified_beam_search",
             hotwords_file=str(words), hotwords_score=1.5, modeling_unit="bpe", bpe_vocab=str(base / "bpe.vocab"))
 
+    @property
+    def can_read(self) -> bool:
+        return self._speech is not None
+
+    def load(self) -> None:
+        """The speech model has arrived in the meantime."""
+        if self._speech is None and model_is_here():
+            self._speech = self._load(self._names)
+
     def _transcribe(self, audio: np.ndarray) -> str:
+        if self._speech is None:
+            return ""
         stream = self._speech.create_stream()
         stream.accept_waveform(RATE, np.concatenate([even_out(audio), np.zeros(RATE // 5, np.float32)]))
         self._speech.decode_stream(stream)

@@ -40,6 +40,8 @@ class Live:
 class Ear:
     """Hears whatever the test puts in `says`."""
 
+    can_read = True
+
     def __init__(self):
         self.says, self.reads, self.pieces = [], [], 0
 
@@ -238,3 +240,42 @@ async def test_stop_that_was_taken_for_chatting_still_stops(app):
     app.on_unasked("Stop.")
     await until(lambda: job.task.done())
     app.on_unasked("yes the exam was hard")
+
+
+async def test_works_while_the_speech_model_is_still_on_its_way(app):
+    app.ear.can_read = False
+    app.ear.reads = [""]
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await speak(app, *QUIET * 12, *VOICE * 6, *QUIET * 15)
+    assert len(sentences(app)) == 1
+
+
+async def test_fetching_goes_on_where_it_broke_off(tmp_path, monkeypatch):
+    import io
+    import tarfile
+
+    import httpx
+
+    from munchi import hear
+
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:bz2") as tar:
+        for name in hear.MODEL_FILES:
+            info = tarfile.TarInfo(f"{hear.SPEECH}/{name}")
+            info.size = 4
+            tar.addfile(info, io.BytesIO(b"data"))
+    whole, asked = packed.getvalue(), []
+
+    def answer(request):
+        at = request.headers.get("range")
+        asked.append(at)
+        start = int(at[6:-1]) if at else 0
+        return httpx.Response(206 if at else 200, content=whole[start:])
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **_: client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(hear, "MODELS_DIR", tmp_path)
+    (tmp_path / f"{hear.SPEECH}.part").write_bytes(whole[:50])
+    parts = []
+    hear.fetch_model(parts.append)
+    assert asked == ["bytes=50-"] and hear.model_is_here() and parts[-1] == 1.0

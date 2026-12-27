@@ -34,3 +34,6 @@ local.properties
 captures/
 *.apk
 .idea/
+laptop/munchi/relay.txt
+laptop/build/
+laptop/dist/

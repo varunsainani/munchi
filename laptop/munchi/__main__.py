@@ -26,18 +26,30 @@ from . import config
 
 
 def main() -> None:
+    if "--eyes" in sys.argv[1:]:  # the packed program starts itself as its own helper
+        from .eyes import serve
+
+        return serve()
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "ready", "try"])
     parser.add_argument("words", nargs="*")
+    parser.add_argument("--quiet", action="store_true", help="on Windows: start next to the clock, without opening the window")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
     parser.add_argument("--whatsapp", default="", help="with contact: number with country code, such as 923001234567")
     parser.add_argument("--email", default="", help="with contact: email address")
     args = parser.parse_intermixed_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    if sys.stderr is None:  # the packed Windows program has no terminal to write to
+        config.load()
+        kept = config.DATA_DIR / "munchi.log"
+        if kept.exists() and kept.stat().st_size > 2_000_000:
+            kept.unlink()
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S", filename=kept, encoding="utf-8")
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
-    {"run": lambda: run(settings, not args.no_bar), "mic": laptop_mic, "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
+    {"run": lambda: run(settings, not args.no_bar, quiet=args.quiet), "mic": laptop_mic, "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
      "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
@@ -279,9 +291,11 @@ def guard() -> None:
     signal.signal(signal.SIGTERM, stop)
     while True:
         began = time.monotonic()
-        child = subprocess.Popen([sys.executable, "-X", "faulthandler", "-m", "munchi", *sys.argv[1:]], env={**os.environ, "MUNCHI_GUARDED": "1"})
+        itself = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-X", "faulthandler", "-m", "munchi"]
+        child = subprocess.Popen([*itself, *sys.argv[1:]], env={**os.environ, "MUNCHI_GUARDED": "1"})
         code = child.wait()
-        if stopping or code >= 0:
+        crashed = code < 0 or code > 0x7FFFFFFF  # Windows gives the big numbers when it kills a program
+        if stopping or not crashed:
             sys.exit(max(code, 0))
         logging.error("Munchi was killed (signal %s). Bringing it back.", -code)
         time.sleep(0.3 if time.monotonic() - began > 10 else 3)
@@ -297,7 +311,7 @@ def no_crash_files() -> None:
         ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
 
 
-def run(settings, with_bar: bool, one: str = "") -> None:
+def run(settings, with_bar: bool, one: str = "", quiet: bool = False) -> None:
     import os
 
     no_crash_files()
@@ -313,6 +327,13 @@ def run(settings, with_bar: bool, one: str = "") -> None:
 
         bar = Bar()
         show = bar.post
+        if sys.platform == "win32" and not one:
+            from .windows.home import Home
+
+            home = Home(settings, lambda: pair_link(settings), bar.leave)
+            show = lambda event: (bar.post(event), home.tell(event))  # noqa: E731
+            if not quiet or not settings.has("GEMINI_API_KEY"):
+                home.bring()
 
     async def work():
         if one:

@@ -22,7 +22,7 @@ from .brain import Brain
 from .browser import Browser
 from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop
-from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
+from .hear import ALWAYS_LISTEN_FOR, Ear, fetch_model, to_float
 from .link import Link
 from .live import ANSWER_SECONDS, LiveEar, Turns
 from .online_ears import OnlineEars
@@ -74,6 +74,8 @@ class Munchi:
         self.live = LiveEar(self.settings, spoken, self.on_request, self.on_live_words, self.on_live_lost, self.on_unasked, lambda: self.runner.situation("it"))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
+        if not self.ear.can_read:
+            self._background(self._bring_model())
         log.info("ready")
         try:
             await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse(), keep_addresses_ready(OFTEN_NEEDED))
@@ -175,9 +177,20 @@ class Munchi:
             usual = min(max(float(self.settings.get("LISTEN_PATIENCE", "1.5")), 0.4), 4)
         except ValueError:
             usual = 1.5
+        if not self.ear.can_read:
+            return usual  # without the speech model only the silence tells
         if keep_back(words):
             self._keep_back()
         return patience(words, usual, answering=self.runner.asking)
+
+    async def _bring_model(self) -> None:
+        """Munchi already works through the internet. With the speech model it also reads along by itself."""
+        try:
+            await asyncio.to_thread(fetch_model, lambda part: self.show({"t": "model", "part": part}))
+            await asyncio.to_thread(self.ear.load)
+            log.info("the speech model is here")
+        except Exception as error:  # noqa: BLE001  no reason to stop working
+            log.warning("the speech model could not be fetched: %s", type(error).__name__)
 
     def _keep_back(self) -> bool:
         """The laptop has read "stop" itself. That can't wait for an answer from the internet."""

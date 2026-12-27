@@ -1,0 +1,53 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    paths: ["laptop/packaging/**", "laptop/tests/windows_packed.py", ".github/workflows/installer.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: installer
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: laptop
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: laptop/pyproject.toml
+      - run: pip install -q ".[dev]" pyinstaller && pip uninstall -q -y munchi
+      - name: The relay's address goes inside
+        run: |
+          if ($env:RELAY_URL) { [IO.File]::WriteAllText("$pwd\munchi\relay.txt", $env:RELAY_URL) } else { Write-Host "no relay address is set, so phones only work by cable" }
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+      - run: pyinstaller --noconfirm --log-level WARN packaging/munchi.spec
+      - name: Pack the installer
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.1.${{ github.run_number }}" packaging\munchi.iss
+          Get-ChildItem dist\*.exe | ForEach-Object { "{0} {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+      - name: Install it and use it like a new user
+        run: |
+          Start-Process -Wait dist\Munchi-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          python -u tests\windows_packed.py "$env:LOCALAPPDATA\Programs\Munchi\Munchi.exe" "$env:GITHUB_WORKSPACE\pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Munchi-Setup
+          path: laptop/dist/Munchi-Setup.exe
+          retention-days: 14

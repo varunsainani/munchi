@@ -46,7 +46,8 @@ def _cache(*wanted: int):
 
 def _window(pid: int, title: str):
     """The window with this title that belongs to this program."""
-    windows = [w for w in _desk.windows() if w.pid == pid or not pid]
+    front = _desk.active()  # a question such as "save?" belongs to another window and is not in the list
+    windows = [w for w in [*_desk.windows(), *([front] if front else [])] if w.pid == pid or not pid]
     best = next((w for w in windows if w.title == title), None) or next((w for w in windows if same_title(w.title, title)), None)
     return _start().ElementFromHandle(ctypes.c_void_p(best.id)) if best else None
 
