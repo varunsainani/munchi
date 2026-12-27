@@ -73,11 +73,12 @@ def phone(settings) -> None:
 
 
 def chrome() -> None:
-    from .browser import PROFILE
+    from .browser import PROFILE, command
+    from .desktop import launch
 
     PROFILE.mkdir(parents=True, exist_ok=True)
-    print("Sign in to what Munchi should use, then close that Chrome window.")
-    subprocess.run(["google-chrome", f"--user-data-dir={PROFILE}", "--no-first-run", "https://accounts.google.com"], capture_output=True)
+    launch(*command("--new-window", "https://accounts.google.com"))
+    print("Sign in to what Munchi should use. You can do this while Munchi is running.")
 
 
 def contact(args) -> None:
@@ -241,9 +242,7 @@ async def _once(settings, show, words: str) -> bool:
 
     browser = Browser()
     runner = Runner(settings, Store(config.DATA_DIR / "munchi.db"), Desktop(), browser, emit)
-    ok = await runner.begin(words)
-    await browser.close()
-    return ok
+    return await runner.begin(words)
 
 
 if __name__ == "__main__":

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import random
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from ..desktop import run
-from .core import Failed, action, choice, number, text
+from .core import QUIET, Failed, action, choice, number, text
 
 LOOK = "org.gnome.desktop.interface"
 PAPER = "org.gnome.desktop.background"
@@ -44,7 +45,7 @@ async def set_theme(ctx, mode: str) -> str:
     dark = not was_dark if mode == "switch" else mode == "dark"
     accent, old_gtk = _accent(), get(LOOK, "gtk-theme")
     async with ctx.step("Open Settings"):
-        await ctx.show_settings("ubuntu")
+        await ctx.show_settings("background")
     async with ctx.step(f"Switch to {'dark' if dark else 'light'}"):
         put(LOOK, "color-scheme", "prefer-dark" if dark else "default")
         if old_gtk.startswith("Yaru"):
@@ -63,7 +64,7 @@ async def set_accent(ctx, colour: str) -> str:
     old = get(LOOK, "gtk-theme"), get(LOOK, "icon-theme")
     dark = get(LOOK, "color-scheme") == "prefer-dark"
     async with ctx.step("Open Settings"):
-        await ctx.show_settings("ubuntu")
+        await ctx.show_settings("background")
     async with ctx.step(f"Change the accent to {colour}"):
         put(LOOK, "gtk-theme", _gtk_theme(colour, dark))
         put(LOOK, "icon-theme", _gtk_theme(colour, dark) if colour != "orange" else "Yaru")
@@ -98,7 +99,7 @@ def volume_now() -> tuple[int, bool]:
 
 
 @action(
-    "Set, raise, lower, mute or unmute the sound.",
+    "Set, raise, lower, mute or unmute the sound.", QUIET,
     change=choice("set", "up", "down", "mute", "unmute"),
     percent=number("the level for 'set', or how much to go up or down", optional=True),
 )
@@ -136,7 +137,7 @@ def _brightness(level: int) -> None:
 
 
 @action(
-    "Set, raise or lower the screen brightness.",
+    "Set, raise or lower the screen brightness.", QUIET,
     change=choice("set", "up", "down"),
     percent=number("the level for 'set', or how much to go up or down", optional=True),
 )
@@ -158,8 +159,8 @@ SWITCHES = ("wifi", "bluetooth", "do_not_disturb", "night_light")
 
 
 @action(
-    "Turn Wi-Fi, Bluetooth, do not disturb or night light on or off.",
-    what=choice(*SWITCHES), state=choice("on", "off"),
+    "Turn Wi-Fi, Bluetooth, do not disturb or night light on or off. To silence or turn off notifications, turn do_not_disturb ON.", QUIET,
+    what=choice(*SWITCHES), state=choice("on", "off", about="for do_not_disturb: 'on' hides notifications, 'off' lets them through"),
 )
 async def switch(ctx, what: str, state: str) -> str:
     on = state == "on"
@@ -184,7 +185,7 @@ async def switch(ctx, what: str, state: str) -> str:
 
 
 PAGES = {
-    "main": "", "appearance": "ubuntu", "wifi": "wifi", "bluetooth": "bluetooth", "sound": "sound", "display": "display",
+    "main": "", "appearance": "background", "wifi": "wifi", "bluetooth": "bluetooth", "sound": "sound", "display": "display",
     "power": "power", "keyboard": "keyboard", "mouse": "mouse", "background": "background", "apps": "applications",
     "notifications": "notifications", "privacy": "privacy", "network": "network", "about": "system",
 }
@@ -216,7 +217,7 @@ async def take_screenshot(ctx) -> str:
     return "Screenshot saved in Pictures"
 
 
-@action("Tell the time, the date or the battery level.", what=choice("time", "date", "battery"))
+@action("Tell the time, the date or the battery level.", QUIET, what=choice("time", "date", "battery"))
 async def tell(ctx, what: str) -> str:
     now = datetime.now()
     if what == "time":
@@ -229,17 +230,51 @@ async def tell(ctx, what: str) -> str:
     raise Failed("I can't find a battery on this laptop.")
 
 
+@dataclass(frozen=True)
+class Player:
+    name: str
+    playing: bool
+    title: str
+
+
+BUS = ("gdbus", "call", "--session", "--timeout", "2", "--dest")
+PLAYER = ("--object-path", "/org/mpris/MediaPlayer2", "--method")
+
+
+def players() -> list[Player]:
+    """Everything that is playing or paused on the laptop, the playing ones first."""
+    names = run(*BUS, "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames")
+    found = []
+    for name in sorted(set(re.findall(r"org\.mpris\.MediaPlayer2\.[\w.\-]+", names))):
+        try:
+            state = run(*BUS, name, *PLAYER, "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "PlaybackStatus")
+            about = run(*BUS, name, *PLAYER, "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "Metadata")
+        except RuntimeError:
+            continue  # it closed in the meantime
+        title = re.search(r"'xesam:title': <(['\"])(.*?)\1>", about)
+        found.append(Player(name, "Playing" in state, title[2] if title else ""))
+    return sorted(found, key=lambda p: not p.playing)
+
+
+def tell_player(player: Player, method: str) -> None:
+    run(*BUS, player.name, *PLAYER, f"org.mpris.MediaPlayer2.Player.{method}")
+
+
 @action("Control the music or video that is playing.", what=choice("play", "pause", "next", "previous"))
 async def media(ctx, what: str) -> str:
-    names = run("gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
-                "--method", "org.freedesktop.DBus.ListNames")
-    players = re.findall(r"org\.mpris\.MediaPlayer2\.[\w.\-]+", names)
-    if not players:
+    found = players()
+    # "Pause" is about something that plays, and "play" about something that is paused.
+    fitting = [p for p in found if p.playing is (what != "play")] or found
+    if not fitting:
         raise Failed("Nothing is playing right now.")
-    method = {"play": "Play", "pause": "Pause", "next": "Next", "previous": "Previous"}[what]
-    async with ctx.step(f"{method} the media"):
-        run("gdbus", "call", "--session", "--dest", players[0], "--object-path", "/org/mpris/MediaPlayer2",
-            "--method", f"org.mpris.MediaPlayer2.Player.{method}")
+    # Carry on with what Munchi played or paused last, not with an old video of the user's own.
+    fitting.sort(key=lambda p: ctx.last_player != p.name)
+    async with ctx.step(f"{what.capitalize()} it"):
+        for player in fitting if what == "pause" else fitting[:1]:
+            tell_player(player, what.capitalize())
+        ctx.player_used(fitting[0].name)
+        if what in ("play", "pause"):
+            await ctx.wait_until(lambda: any(p.playing for p in players()) is (what == "play"), "it to " + what, 6)
     return {"play": "Playing", "pause": "Paused", "next": "Next one", "previous": "Previous one"}[what]
 
 

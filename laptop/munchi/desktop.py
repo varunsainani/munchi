@@ -96,10 +96,21 @@ class Desktop:
         return found
 
     def active(self) -> Window | None:
+        """The window that has the keyboard, even if it is a pop-up question."""
         with self._lock:
             value = self._prop(self._root, "_NET_ACTIVE_WINDOW")
-        wid = value[0] if value is not None and len(value) else 0
-        return next((w for w in self.windows() if w.id == wid), None)
+            wid = value[0] if value is not None and len(value) else 0
+            if not wid:
+                return None
+            window = self._x.create_resource_object("window", wid)
+            try:
+                names = window.get_wm_class() or ("", "")
+                title = self._prop(window, "_NET_WM_NAME") or window.get_wm_name() or ""
+            except (BadWindow, XError):
+                return None
+        if isinstance(title, bytes):
+            title = title.decode("utf-8", "replace")
+        return Window(wid, title, " ".join(names).lower(), 0)
 
     def activate(self, wid: int) -> None:
         with self._lock:

@@ -23,12 +23,22 @@ SAID = [
     ("mute", [("set_volume", {"change": "mute"})]),
     ("increase the brightness", [("set_brightness", {"change": "up"})]),
     ("Turn on do not disturb", [("switch", {"what": "do_not_disturb", "state": "on"})]),
+    ("turn off my notifications", [("switch", {"what": "do_not_disturb", "state": "on"})]),
+    ("turn the notifications on", [("switch", {"what": "do_not_disturb", "state": "off"})]),
+    ("silence all notifications", [("switch", {"what": "do_not_disturb", "state": "on"})]),
     ("turn bluetooth off", [("switch", {"what": "bluetooth", "state": "off"})]),
     ("turn off the wi-fi", [("switch", {"what": "wifi", "state": "off"})]),
     ("Open the calculator", [("open_app", {"name": "calculator"})]),
     ("open VS Code", [("open_app", {"name": "VS Code"})]),
     ("Open YouTube", [("open_website", {"site": "YouTube"})]),
     ("open youtube in firefox", [("open_website", {"site": "youtube", "browser": "firefox"})]),
+    ("open youtube in chrome", [("open_website", {"site": "youtube", "browser": "chrome"})]),
+    ("open YouTube in my Work profile", [("open_website", {"site": "YouTube", "profile": "work"})]),
+    ("open github with the campus chrome profile", [("open_website", {"site": "github", "profile": "campus"})]),
+    ("search google for flights in my work profile", [("search", {"query": "flights", "where": "google", "profile": "work"})]),
+    ("play lofi music on youtube in my work profile", [("play_video", {"query": "lofi music", "profile": "work"})]),
+    ("open my work profile", [("open_chrome_profile", {"profile": "work"})]),
+    ("open chrome with my Bilal profile", [("open_chrome_profile", {"profile": "bilal"})]),
     ("open my resume pdf", [("open_file", {"name": "resume pdf"})]),
     ("open downloads folder", [("open_file", {"name": "downloads"})]),
     ("Open YouTube and play lofi music.", [("play_video", {"query": "lofi music"})]),
@@ -90,10 +100,17 @@ def test_command(said, wanted):
 
 @pytest.mark.parametrize("said", [
     "tell me a joke", "write a letter to my teacher asking for leave", "what is the capital of France", "make my laptop faster",
-    "book a flight to Lahore", "open the thing that I was using last week for the project", "send a message", "",
+    "book a flight to Lahore", "send a message to Rafay in Tamil saying we are late", "tell Sara in Urdu that I will call her later",
+    "Send a message to Rafay and Tamil saying, We are getting late. Where are you?",
+    "send Rafay a message saying we are getting late in Roman Urdu", "send an Urdu message to Ali saying happy birthday", "open the thing that I was using last week for the project", "send a message", "",
 ])
 def test_hard_ones_go_to_the_brain(said):
     assert read(said, PEOPLE) is None
+
+
+def test_a_language_inside_the_message_stays_in_the_message():
+    assert read("send a message to Sara saying I got full marks in Urdu and maths", PEOPLE) == [
+        ("send_whatsapp", {"to": "Sara", "message": "I got full marks in Urdu and maths"})]
 
 
 def test_second_task_after_a_message_is_never_sent_by_mistake():

@@ -173,20 +173,109 @@ async def test_stop_works_while_asking(munchi, meta):
     assert meta.sent == [] and last(munchi, "result")["text"] == "Stopped" and not munchi.asking
 
 
-async def test_new_command_waits_for_the_running_one(munchi, monkeypatch):
-    gate = asyncio.Event()
+@pytest.fixture
+def fakes(monkeypatch):
+    """Stand-ins for a slow web page, a slow window and a quiet job, with a diary of what ran when."""
+    diary, gates = [], {"web": asyncio.Event(), "screen": asyncio.Event()}
 
-    async def slow(ctx, what):
-        await gate.wait()
-        return "done"
+    def put(name, use, gate=None):
+        old = REGISTRY[name]
 
-    monkeypatch.setitem(REGISTRY, "tell", REGISTRY["tell"].__class__("tell", "", REGISTRY["tell"].params, ("what",), slow))
-    job = munchi.begin("what time is it")
-    await asyncio.sleep(0.01)
-    assert munchi.begin("what day is it") is None
-    assert "still on the last one" in last(munchi, "note")["text"]
-    gate.set()
-    await job
+        async def run(ctx, **args):
+            diary.append(f"start {name}")
+            if gate:
+                await gates[gate].wait()
+            diary.append(f"end {name}")
+            return f"{name} done"
+
+        monkeypatch.setitem(REGISTRY, name, old.__class__(name, "", old.params, old.required, run, use))
+
+    put("play_video", "web", "web")
+    put("open_website", "web")
+    put("open_app", "screen", "screen")
+    put("type_text", "screen")
+    put("tell", "quiet")
+    return diary, gates
+
+
+async def test_quiet_and_web_jobs_run_beside_a_slow_one(munchi, meta, fakes):
+    diary, gates = fakes
+    video = munchi.begin("play lofi music")
+    await until(lambda: diary)
+    await asyncio.gather(munchi.begin("send a message to Sara saying hi"), munchi.begin("open wikipedia"), munchi.begin("what time is it"))
+    assert not video.done() and len(meta.sent) == 1
+    assert diary == ["start play_video", "start open_website", "end open_website", "start tell", "end tell"] or "end tell" in diary
+    gates["web"].set()
+    assert await video
+
+
+async def test_screen_jobs_keep_the_order_they_were_spoken_in(munchi, fakes):
+    diary, gates = fakes
+    first, second = munchi.begin("open the calculator"), munchi.begin("type hello")
+    await asyncio.sleep(0.05)
+    assert diary == ["start open_app"] and not second.done()
+    assert any(e["t"] == "note" and "Waiting" in e["text"] for e in munchi.events)
+    gates["screen"].set()
+    await asyncio.gather(first, second)
+    assert diary == ["start open_app", "end open_app", "start type_text", "end type_text"]
+
+
+async def test_typing_waits_for_a_page_spoken_before_it(munchi, fakes):
+    diary, gates = fakes
+    video, typed = munchi.begin("play lofi music"), munchi.begin("type hello")
+    await asyncio.sleep(0.05)
+    assert diary == ["start play_video"]
+    gates["web"].set()
+    await asyncio.gather(video, typed)
+    assert diary[-1] == "end type_text"
+
+
+async def test_an_open_question_does_not_block_other_work(munchi, meta, fakes):
+    diary, gates = fakes
+    gates["screen"].set()
+    asked = munchi.begin("send a message to Rafay saying hi")
+    await until(lambda: munchi.asking)
+    await munchi.begin("open the calculator")
+    assert "end open_app" in diary and munchi.asking and meta.sent == []
+    munchi.begin("the second one")
+    await asked
+    assert [m["to"] for m in meta.sent] == ["923002222222"]
+
+
+async def test_two_questions_are_asked_one_after_the_other(munchi, meta):
+    one, two = munchi.begin("send a message to Rafay saying one"), munchi.begin("send a message to Rafay saying two")
+    await until(lambda: munchi.asking)
+    await asyncio.sleep(0.05)
+    assert sum(e["t"] == "ask" for e in munchi.events) == 1
+    munchi.begin("first")
+    await until(lambda: sum(e["t"] == "ask" for e in munchi.events) == 2)
+    munchi.begin("second")
+    await asyncio.gather(one, two)
+    assert [(m["to"], m["text"]["body"]) for m in meta.sent] == [("923001111111", "Varun: one"), ("923002222222", "Varun: two")]
+
+
+async def test_stop_ends_everything_and_failure_ends_only_itself(munchi, fakes):
+    diary, gates = fakes
+    video, app = munchi.begin("play lofi music"), munchi.begin("open the calculator")
+    await munchi.begin("try to do something impossible for me")
+    assert munchi.busy and not video.done()
+    munchi.begin("stop")
+    assert await asyncio.gather(video, app) == [False, False]
+    assert not munchi.busy and await munchi.begin("what time is it")
+
+
+async def test_a_stopped_job_lets_the_next_one_go_on(munchi, fakes):
+    diary, gates = fakes
+    first, second = munchi.begin("open the calculator"), munchi.begin("type hello")
+    await until(lambda: diary)
+    munchi.jobs[1].task.cancel()
+    assert await second and diary == ["start open_app", "start type_text", "end type_text"]
+
+
+async def test_events_say_which_job_they_belong_to(munchi, fakes):
+    await asyncio.gather(munchi.begin("what time is it"), munchi.begin("open wikipedia"))
+    results = {e["j"]: e["text"] for e in munchi.events if e["t"] == "result"}
+    assert results == {1: "tell done", 2: "open_website done"}
 
 
 async def test_ledger_and_undo_and_memory(munchi):
@@ -276,9 +365,38 @@ async def test_a_message_without_its_content_is_not_sent(munchi, meta, message, 
     assert bool(meta.sent) is sent and last(munchi, "result")["ok"] is sent
 
 
+@pytest.mark.parametrize("words,asks", [
+    ("let Rafay know in Urdu that we are late", True), ("let Rafi know in Urdu that we are late", True),
+    ("let Rafay Khan know in Urdu that we are late", False), ("let Rafay Can know in Urdu that we are late", True),
+])
+async def test_the_brain_never_chooses_between_two_people(munchi, meta, words, asks):
+    reply = {"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Rafay Khan", "message": "ہمیں دیر ہو رہی ہے"}}]}
+    munchi.settings.values |= {"GEMINI_API_KEY": "a"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply)))
+    job = munchi.begin(words)
+    await until(lambda: munchi.asking or job.done())
+    assert munchi.asking is asks and bool(meta.sent) is not asks
+    if asks:
+        munchi.begin("the second one")
+    await job
+    assert [m["to"] for m in meta.sent] == ["923002222222" if asks else "923001111111"]
+
+
 async def test_no_brain_says_what_to_do(munchi):
     await munchi.begin("tell me a joke")
     assert "Add a Gemini key" in last(munchi, "result")["text"]
+
+
+async def test_resume_continues_what_munchi_paused(munchi, monkeypatch):
+    from munchi.actions import system
+
+    state = {"theirs": False, "ours": True}
+    monkeypatch.setattr(system, "players", lambda: sorted((system.Player(n, on, n) for n, on in state.items()), key=lambda p: not p.playing))
+    monkeypatch.setattr(system, "tell_player", lambda player, method: state.update({player.name: method == "Play"}))
+    await munchi.begin("pause the video")
+    assert state == {"theirs": False, "ours": False}
+    await munchi.begin("resume the video")
+    assert state == {"theirs": False, "ours": True}
 
 
 def test_spoken_choices():

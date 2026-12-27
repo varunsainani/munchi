@@ -12,7 +12,7 @@ import httpx
 
 from ..config import Contact
 from ..words import likeness
-from .core import Failed, action, text
+from .core import QUIET, Failed, action, text
 
 GRAPH = "https://graph.facebook.com/v27.0"
 
@@ -47,7 +47,7 @@ WHATSAPP_ERRORS = {
 
 
 @action(
-    "Send a WhatsApp message to a contact.",
+    "Send a WhatsApp message to a contact.", QUIET,
     to=text("the contact's name as spoken"), message=text("the message, in the user's own words"),
 )
 async def send_whatsapp(ctx, to: str, message: str) -> str:
@@ -86,7 +86,7 @@ def _error_code(reply: httpx.Response) -> int:
 
 
 @action(
-    "Send an email to a contact.",
+    "Send an email to a contact.", QUIET,
     to=text("the contact's name as spoken"), subject=text("a short subject line", optional=True),
     message=text("the full email text, polite and complete, written for the user"),
 )

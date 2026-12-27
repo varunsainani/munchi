@@ -30,7 +30,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo  # noqa: E402
 
-WIDTH, HEIGHT = 1180, 430
+WIDTH, HEIGHT = 1180, 480
 BAR_WIDTH, MARGIN = 1120, 30
 
 MADDER, MARIGOLD, INDIGO = (0.549, 0.110, 0.231), (0.965, 0.659, 0.169), (0.086, 0.192, 0.380)
@@ -95,14 +95,7 @@ def rounded(cr, x, y, w, h, r):
     cr.close_path()
 
 
-def measure(cr, text, size, weight=500, width=100) -> float:
-    cr.save()
-    wide = write(cr, text, 0, 0, size, INK, weight, width, alpha=0)[0]
-    cr.restore()
-    return wide
-
-
-def write(cr, text, x, y, size, colour, weight=500, width=100, max_width=None, lines=1, family="Anek Latin", alpha=1.0, align="left", middle=None):
+def _layout(cr, text, size, weight, width, family="Anek Latin"):
     layout = PangoCairo.create_layout(cr)
     font = Pango.FontDescription()
     font.set_family(family)
@@ -111,6 +104,15 @@ def write(cr, text, x, y, size, colour, weight=500, width=100, max_width=None, l
         font.set_variations(f"wght={weight},wdth={width}")
     layout.set_font_description(font)
     layout.set_text(text, -1)
+    return layout
+
+
+def measure(cr, text, size, weight=500, width=100) -> float:
+    return _layout(cr, text, size, weight, width).get_pixel_size()[0]
+
+
+def write(cr, text, x, y, size, colour, weight=500, width=100, max_width=None, lines=1, family="Anek Latin", alpha=1.0, align="left", middle=None):
+    layout = _layout(cr, text, size, weight, width, family)
     if max_width:
         layout.set_width(int(max_width * Pango.SCALE))
         layout.set_ellipsize(Pango.EllipsizeMode.END)
@@ -187,7 +189,19 @@ def cross(cr, x, y, size, colour):
     cr.stroke()
 
 
-def draw(cr, model: Model, t: float) -> None:
+STRIP = 50
+
+
+@dataclass
+class Strip:
+    """A smaller job that is going on, or has just ended, above the main bar."""
+
+    state: str
+    words: str
+    shown: float = 0
+
+
+def draw(cr, model: Model, t: float, strips: list[Strip] = ()) -> None:
     if model.shown <= 0.001:
         return
     cloth, words, thread = model.colours
@@ -195,10 +209,18 @@ def draw(cr, model: Model, t: float) -> None:
     bar_h = 150 if has_steps or model.options else 112
     x, y = (WIDTH - BAR_WIDTH) / 2, HEIGHT - MARGIN - bar_h + (1 - ease(model.shown)) * (bar_h + MARGIN + 10)
 
+    paper = model.card or model.table
     if model.card:
         _chit(cr, model, x + BAR_WIDTH - 520, y, t)
     elif model.table:
         _ledger(cr, model, x + BAR_WIDTH - 520, y, t)
+    above = y - 10
+    for strip in strips:
+        rise = ease(strip.shown) * ease(model.shown)
+        if rise > 0.01:
+            above -= STRIP * rise
+            _strip(cr, strip, x + 14, above, BAR_WIDTH - 550 if paper else BAR_WIDTH - 28, rise, t)
+            above -= 8 * rise
 
     for i in range(10):  # soft shadow, so the bar stands off any wallpaper
         rounded(cr, x - i, y - i + 7, BAR_WIDTH + i * 2, bar_h + i * 2, 30 + i)
@@ -238,6 +260,31 @@ def draw(cr, model: Model, t: float) -> None:
     else:
         size = 34 if measure(cr, headline, 34, 640, 92) <= room else 27
         write(cr, headline, left, 0, size, words, 640, 92, room, lines=2, middle=y + bar_h / 2)
+
+
+def _strip(cr, strip: Strip, x, y, room, rise, t):
+    cloth, words, thread = LOOKS.get(strip.state, LOOKS["working"])
+    wide = min(room, 76 + measure(cr, strip.words, 22, 560, 96) + 24)
+    h = STRIP - 2
+    cr.save()
+    cr.push_group()
+    for i in range(6):
+        rounded(cr, x - i, y - i + 3, wide + i * 2, h + i * 2, h / 2 + i)
+        cr.set_source_rgba(0.08, 0.02, 0.06, 0.03)
+        cr.fill()
+    rounded(cr, x, y, wide, h, h / 2)
+    cr.set_source_rgb(*cloth)
+    cr.fill()
+    middle = y + h / 2
+    ring(cr, x + 27, middle, 13, thread, t, 0.1, turning=strip.state in ("thinking", "working"), closed=0.85 if strip.state == "done" else 0)
+    if strip.state == "done":
+        tick(cr, x + 27, middle, 15, words)
+    elif strip.state == "failed":
+        cross(cr, x + 27, middle, 16, words)
+    write(cr, strip.words, x + 54, 0, 22, words, 560, 96, wide - 74, middle=middle)
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(rise)
+    cr.restore()
 
 
 def _knots(cr, model, x, y, room, words, thread, t):

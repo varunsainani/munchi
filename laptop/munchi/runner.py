@@ -10,14 +10,17 @@ import asyncio
 import itertools
 import logging
 import math
+import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 
 import httpx
 
 from .actions import REGISTRY, Failed, Stopped, check_args
+from .actions.core import QUIET, SCREEN
 from .brain import Brain
 from .config import Settings
 from .rules import Unsure, read, tidy
@@ -28,6 +31,7 @@ log = logging.getLogger("munchi.runner")
 Emit = Callable[[dict], None]
 ASK_SECONDS = 45
 UNDO_LIMIT = 10
+MOST_JOBS = 6
 TRY_AGAIN = {"try again", "do it again", "again", "retry", "once more", "one more time", "repeat that", "repeat"}
 STOP_WORDS = {"stop", "cancel", "stop it", "cancel it", "cancel that", "never mind", "nevermind", "leave it", "stop that"}
 
@@ -37,11 +41,13 @@ class Context:
 
     whatsapp_base = ""
 
-    def __init__(self, runner: Runner):
-        self._runner = runner
+    def __init__(self, runner: Runner, job: Job):
+        self._runner, self._job = runner, job
         self.settings, self.store = runner.settings, runner.store
         self.desktop, self.browser = runner.desktop, runner.browser
-        self._changes = None
+
+    def _emit(self, event: dict) -> None:
+        self._runner.emit({**event, "j": self._job.id})
 
     @property
     def link_via(self) -> str:
@@ -50,26 +56,26 @@ class Context:
     @asynccontextmanager
     async def step(self, words: str):
         number = next(self._runner.step_numbers)
-        self._runner.emit({"t": "step", "n": number, "text": words, "state": "run"})
+        self._emit({"t": "step", "n": number, "text": words, "state": "run"})
         try:
             await asyncio.sleep(0)
             yield
         except BaseException:
-            self._runner.emit({"t": "step", "n": number, "text": words, "state": "fail"})
+            self._emit({"t": "step", "n": number, "text": words, "state": "fail"})
             raise
-        self._runner.emit({"t": "step", "n": number, "text": words, "state": "ok"})
+        self._emit({"t": "step", "n": number, "text": words, "state": "ok"})
 
     def note(self, words: str) -> None:
-        self._runner.emit({"t": "note", "text": words})
+        self._emit({"t": "note", "text": words})
 
     def card(self, app: str, to: str, message: str, state: str, subject: str = "") -> None:
-        self._runner.emit({"t": "card", "app": app, "to": to, "message": message, "state": state, "subject": subject})
+        self._emit({"t": "card", "app": app, "to": to, "message": message, "state": state, "subject": subject})
 
     def table(self, title: str, rows: list[tuple[str, str]]) -> None:
-        self._runner.emit({"t": "table", "title": title, "rows": [list(row) for row in rows]})
+        self._emit({"t": "table", "title": title, "rows": [list(row) for row in rows]})
 
     async def ask(self, question: str, options: list[str]) -> int:
-        return await self._runner.ask(question, options)
+        return await self._runner.ask(self._job, question, options)
 
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
@@ -120,6 +126,13 @@ class Context:
             except httpx.HTTPError as error:
                 raise Failed("The internet dropped while sending, so I'm not sure it went. Check before you send it again.") from error
 
+    @property
+    def last_player(self) -> str:
+        return self._runner.last_player
+
+    def player_used(self, name: str) -> None:
+        self._runner.last_player = name
+
     def can_undo(self, what: str, back: Callable[[], object]) -> None:
         self._runner.changes.append((what, back))
 
@@ -150,6 +163,25 @@ def _never_left(error: Exception) -> bool:
     return isinstance(error, socket.gaierror) or getattr(error, "errno", None) in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN)
 
 
+@dataclass(eq=False)
+class Job:
+    """One spoken command, from the moment it is heard until its result."""
+
+    id: int
+    words: str
+    task: asyncio.Task | None = None
+    planned: bool = False
+    asking: bool = False
+    left: list[str] = field(default_factory=list)  # how the actions still to come use the laptop
+    now: str = ""
+    why_stopped: str = "Stopped"
+
+    @property
+    def holds_screen(self) -> bool:
+        """Later screen work must wait: this job may still open, move or type something."""
+        return not self.asking and (not self.planned or any(use != QUIET for use in self.left))
+
+
 class Runner:
     def __init__(self, settings: Settings, store: Store, desktop, browser, emit: Emit, brain: Brain | None = None, link_via=lambda: ""):
         self.settings, self.store, self.desktop, self.browser = settings, store, desktop, browser
@@ -157,18 +189,28 @@ class Runner:
         self.brain = brain or Brain(settings)
         self.changes: deque = deque(maxlen=UNDO_LIMIT)
         self.step_numbers = itertools.count(1)
-        self._job: asyncio.Task | None = None
-        self._question: tuple[int, list[str], asyncio.Future, str] | None = None
+        self.jobs: dict[int, Job] = {}
+        self.last_player = ""
+        self._job_ids = itertools.count(1)
+        self._changed = asyncio.Condition()
+        self._asking = asyncio.Lock()
+        self._question: tuple[int, list[str], asyncio.Future, str, Job] | None = None
         self._question_ids = itertools.count(1)
-        self._last: tuple[str, object] | None = None
+        self._last: tuple[str, list] | None = None
+        self._last_failed: tuple[str, list] | None = None
 
     @property
     def busy(self) -> bool:
-        return bool(self._job and not self._job.done())
+        return bool(self.jobs)
 
     @property
     def asking(self) -> bool:
         return self._question is not None
+
+    @property
+    def on_screen(self) -> bool:
+        """True while a job may be moving windows or typing."""
+        return any(job.now == SCREEN and not job.asking for job in self.jobs.values())
 
     # Entry points
 
@@ -178,88 +220,142 @@ class Runner:
         if said in STOP_WORDS:
             self.stop()
             return None
-        if self._question:
-            self.answer_by_voice(words)
+        if self._question and self._answers_question(words):
             return None
-        if self.busy:
-            self.emit({"t": "note", "text": "One moment. I'm still on the last one"})
+        if len(self.jobs) >= MOST_JOBS:
+            self.emit({"t": "note", "text": "That's a lot at once. Let me finish one first"})
             return None
-        self._job = asyncio.create_task(self._work(words, audio))
-        return self._job
+        job = Job(next(self._job_ids), words)
+        self.jobs[job.id] = job
+        job.task = asyncio.create_task(self._work(job, audio))
+        return job.task
 
-    def stop(self, why: str = "Stopped") -> bool:
-        if not self.busy:
-            return False
-        self._why_stopped = why
-        self._job.cancel()
-        return True
+    def stop(self, why: str = "Stopped", only_screen: bool = False) -> bool:
+        chosen = [job for job in self.jobs.values() if not only_screen or job.now == SCREEN]
+        for job in chosen:
+            job.why_stopped = why
+            job.task.cancel()
+        return bool(chosen)
 
     # Questions
 
-    async def ask(self, question: str, options: list[str]) -> int:
-        number, answer = next(self._question_ids), asyncio.get_running_loop().create_future()
-        self._question = (number, options, answer, question)
-        self.emit({"t": "ask", "id": number, "q": question, "options": options})
-        try:
-            return await asyncio.wait_for(answer, ASK_SECONDS)
-        except asyncio.TimeoutError:
-            raise Failed("I didn't get an answer, so I left it.") from None
-        finally:
-            self._question = None
-            self.emit({"t": "ask_done", "id": number})
+    async def ask(self, job: Job, question: str, options: list[str]) -> int:
+        async with self._asking:  # one question at a time, or nobody knows what "the second one" means
+            number, answer = next(self._question_ids), asyncio.get_running_loop().create_future()
+            self._question = (number, options, answer, question, job)
+            job.asking = True
+            await self._tell_others()
+            self.emit({"t": "ask", "id": number, "q": question, "options": options, "j": job.id})
+            try:
+                return await asyncio.wait_for(answer, ASK_SECONDS)
+            except asyncio.TimeoutError:
+                raise Failed("I didn't get an answer, so I left it.") from None
+            finally:
+                self._question, job.asking = None, False
+                self.emit({"t": "ask_done", "id": number, "j": job.id})
 
     def answer(self, number: int, picked: int) -> None:
         if self._question and self._question[0] == number and 0 <= picked < len(self._question[1]) and not self._question[2].done():
             self._question[2].set_result(picked)
 
-    def answer_by_voice(self, words: str) -> None:
-        number, options, _, question = self._question
+    def _answers_question(self, words: str) -> bool:
+        number, options, _, question, job = self._question
         picked = which_option(words, options)
-        if picked is None:
-            self.emit({"t": "ask", "id": number, "q": question, "options": options})
-            self.emit({"t": "note", "text": "Tap one, or say its number"})
-        else:
+        if picked is not None:
             self.answer(number, picked)
+            return True
+        if isinstance(self._read(words), list):
+            return False  # clearly a new command, so the question can wait
+        self.emit({"t": "ask", "id": number, "q": question, "options": options, "j": job.id})
+        self.emit({"t": "note", "text": "Tap one, or say its number", "j": job.id})
+        return True
+
+    # Taking turns
+
+    async def _tell_others(self) -> None:
+        async with self._changed:
+            self._changed.notify_all()
+
+    async def _my_turn(self, job: Job, use: str) -> None:
+        """Screen work waits for everything spoken before it. The rest starts at once."""
+        if use != SCREEN:
+            return
+        earlier = [other for other in self.jobs.values() if other.id < job.id]
+        if any(other.holds_screen for other in earlier):
+            self.emit({"t": "note", "text": "Waiting for the one before", "j": job.id})
+        async with self._changed:
+            await self._changed.wait_for(lambda: not any(other.holds_screen for other in earlier if other.id in self.jobs))
 
     # The work
 
-    async def _plan(self, words: str, audio) -> list[tuple[str, dict]]:
-        if tidy(words).lower() in TRY_AGAIN:
-            if not self._last:
-                raise Failed("There's nothing to try again.")
-            return self._last[1]
-        found = read(words, [n for c in self.settings.contacts for n in (c.name, *c.also)])
-        if isinstance(found, Unsure):
-            return found.options[await self.ask(found.question, [label for label, _ in found.options])][1]
-        return found or await self.brain.think(words, audio)
+    def _read(self, words: str):
+        return read(words, [n for c in self.settings.contacts for n in (c.name, *c.also)])
 
-    async def _work(self, words: str, audio) -> bool:
+    async def _plan(self, job: Job, audio) -> list[tuple[str, dict]]:
+        if tidy(job.words).lower() in TRY_AGAIN:
+            again = self._last_failed or self._last
+            if not again:
+                raise Failed("There's nothing to try again.")
+            return again[1]
+        found = self._read(job.words)
+        if isinstance(found, Unsure):
+            return found.options[await self.ask(job, found.question, [label for label, _ in found.options])][1]
+        if found:
+            return found
+        calls = await self.brain.think(job.words, audio)
+        return [(name, {**args, "to": as_spoken(str(args["to"]), job.words)} if args.get("to") else args) for name, args in calls]
+
+    async def _work(self, job: Job, audio) -> bool:
         began = time.monotonic()
-        self._why_stopped = "Stopped"
-        self.emit({"t": "state", "s": "thinking", "heard": words})
-        ok, result, name, args = False, "", "", {}
+        words = job.words
+        self.emit({"t": "state", "s": "thinking", "heard": words, "j": job.id})
+        ok, result, name, args, calls = False, "", "", {}, []
         try:
-            calls = await self._plan(words, audio)
+            calls = await self._plan(job, audio)
+            job.left = [REGISTRY[n].uses if n in REGISTRY else QUIET for n, _ in calls]
+            job.planned = True
+            await self._tell_others()
             self._last = (words, calls)
-            self.emit({"t": "state", "s": "working", "heard": words})
+            self.emit({"t": "state", "s": "working", "heard": words, "j": job.id})
             results = []
             for name, raw in calls:
                 args = check_args(name, raw)
-                result = await REGISTRY[name].run(Context(self), **args)
+                await self._my_turn(job, REGISTRY[name].uses)
+                job.now = REGISTRY[name].uses
+                result = await REGISTRY[name].run(Context(self, job), **args)
                 results.append(result)
                 self.store.remember(words, name, args, True, result)
+                job.now = ""
+                job.left.pop(0)
+                await self._tell_others()
             ok, result = True, ". ".join(results)
         except asyncio.CancelledError:
-            result = self._why_stopped
+            result = job.why_stopped
         except (Failed, Stopped) as error:
             result = str(error)
         except Exception:
             log.exception("%s broke", name or "planning")
             result = "Something went wrong, so I stopped."
-        if not ok:
+        if ok and self._last_failed and self._last_failed[1] == calls:
+            self._last_failed = None
+        elif not ok:
             self.store.remember(words, name, args, False, result)
-        self.emit({"t": "result", "ok": ok, "text": result, "secs": math.ceil((time.monotonic() - began) * 10) / 10})
+            if calls:
+                self._last_failed = (words, calls)
+        self.jobs.pop(job.id, None)
+        await self._tell_others()
+        self.emit({"t": "result", "ok": ok, "text": result, "secs": math.ceil((time.monotonic() - began) * 10) / 10, "j": job.id})
         return ok
+
+
+def as_spoken(name: str, words: str) -> str:
+    """Undoes a guess by the brain. If the user only said "Rafay", then "Rafay Khan" was not theirs to choose."""
+    from .words import likeness
+
+    said = re.findall(r"[^\W\d_]+", words)
+    parts = name.split()
+    heard = [part for part in parts if any(likeness(word, part) >= 78 for word in said)]
+    return " ".join(heard) if heard and len(heard) < len(parts) else name
 
 
 ORDINALS = {"first": 0, "1st": 0, "one": 0, "second": 1, "2nd": 1, "two": 1, "third": 2, "3rd": 2, "three": 2,

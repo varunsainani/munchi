@@ -63,6 +63,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import pk.munchi.app.Mood
 import pk.munchi.app.MunchiModel
+import pk.munchi.app.Task
 import pk.munchi.app.link.LinkState
 
 private enum class Page { None, Today, Settings }
@@ -129,8 +130,13 @@ private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
             Band(model.mood, model.micOn, model.level, dye, band, buttonLabel(model), tap)
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().weight(2.2f), contentAlignment = Alignment.TopCenter) { Below(model, dye) }
+            model.others.forEach { Strip(it) }
             Row(Modifier.fillMaxWidth().padding(bottom = 26.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (model.mood == Mood.Listening) Quiet("Cancel", dye) { model.cancel() } else Quiet("Today", dye) { open(Page.Today) }
+                when {
+                    model.micOn -> Quiet("Cancel", dye) { model.cancel() }
+                    model.working -> Quiet("Stop", dye) { model.stopWork() }
+                    else -> Quiet("Today", dye) { open(Page.Today) }
+                }
                 Quiet("Settings", dye) { open(Page.Settings) }
             }
         }
@@ -139,7 +145,6 @@ private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
 
 private fun buttonLabel(model: MunchiModel) = when {
     model.micOn -> "I'm done speaking"
-    model.mood == Mood.Thinking || model.mood == Mood.Working -> "Stop"
     else -> "Speak"
 }
 
@@ -236,6 +241,20 @@ private fun Asking(model: MunchiModel, dye: Dye) {
         }
     }
     Text(model.note.ifEmpty { "Tap one, or tap the mic and say it" }, style = Type.body, color = dye.words, textAlign = TextAlign.Center)
+}
+
+/** A job that goes on while another one is shown large. */
+@Composable
+private fun Strip(job: Task) {
+    val dye = dyeFor(job.mood)
+    Row(
+        Modifier.padding(top = 6.dp).clip(RoundedCornerShape(20.dp)).background(if (job.ended) dye.cloth else Indigo).heightIn(min = 40.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(if (job.ended) dye.words else Marigold))
+        Spacer(Modifier.width(10.dp))
+        Text(job.note.ifEmpty { job.words }, style = Type.small, color = if (job.ended) dye.words else Cotton, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

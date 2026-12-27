@@ -80,7 +80,7 @@ fun Band(mood: Mood, micOn: Boolean, level: Float, dye: Dye, size: Dp, label: St
             drawCircle(dye.button)
             val mark = this.size.minDimension * 0.42f
             when {
-                micOn || mood == Mood.Thinking || mood == Mood.Working -> stopMark(dye.mark, mark * 0.72f)
+                micOn -> stopMark(dye.mark, mark * 0.72f)
                 mood == Mood.Done -> tick(dye.mark, mark)
                 else -> micMark(dye.mark, mark)
             }

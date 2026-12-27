@@ -1,98 +1,97 @@
-"""Munchi's own Chrome window. The user's normal Chrome profile is never touched."""
+"""Munchi's own Chrome: a normal window with its own profile.
+
+Nothing controls the pages in it. Munchi opens an address the way a person would,
+and learns what happened from the window title and Ubuntu's media controls. Sites
+therefore treat it as the ordinary browser it is, and signing in works normally.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import re
-
-from playwright.async_api import Error, async_playwright
-from playwright.async_api import TimeoutError as TooSlow
+from urllib.parse import urlsplit
 
 from .actions.core import Failed
 from .config import DATA_DIR
+from .desktop import Window, launch
 
 PROFILE = DATA_DIR / "chrome"
-PATIENCE = 60_000
-NO_INTERNET = ("ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_PROXY", "ERR_NETWORK_CHANGED", "ERR_ADDRESS_UNREACHABLE")
+ENDING = re.compile(r"\s+[-–—]\s+(?:Google )?Chrome$")
 
 
-async def _online() -> bool:
+def site_of(url: str) -> str:
+    host = re.sub(r"^www\.", "", urlsplit(url).netloc.lower())
+    return "google maps" if host == "google.com" and "/maps" in url else host
+
+
+def command(*more: str) -> list[str]:
+    return ["google-chrome", f"--user-data-dir={PROFILE}", "--class=munchi-chrome", "--no-first-run",
+            "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", *more]
+
+
+async def finds(host: str) -> bool:
     try:
-        await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo("www.google.com", 443), 5)
+        await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 443), 8)
         return True
     except (OSError, asyncio.TimeoutError):
         return False
 
 
 class Browser:
-    def __init__(self, headless: bool = False):
-        self.headless = headless
-        self._playwright = None
-        self._context = None
+    def __init__(self):
         self._opening = asyncio.Lock()
+        self._rooms: dict[str, asyncio.Lock] = {}
+        self._windows: dict[str, int] = {}
 
-    async def _page(self):
-        async with self._opening:
-            if self._context is None:
-                PROFILE.mkdir(parents=True, exist_ok=True)
-                self._playwright = self._playwright or await async_playwright().start()
-                try:
-                    self._context = await self._playwright.chromium.launch_persistent_context(
-                        str(PROFILE), channel="chrome", headless=self.headless, no_viewport=True,
-                        ignore_default_args=["--enable-automation"],
-                        args=["--class=munchi-chrome", "--start-maximized", "--no-first-run", "--no-default-browser-check",
-                              "--disable-session-crashed-bubble", "--autoplay-policy=no-user-gesture-required"])
-                except Error as error:
-                    if "ProcessSingleton" in str(error) or "existing browser session" in str(error):
-                        raise Failed("Munchi's Chrome is already open for signing in. Close it and try again.") from None
-                    raise Failed("Chrome didn't open.") from error
-                self._context.on("close", lambda *_: setattr(self, "_context", None))
-            pages = self._context.pages
-            return pages[-1] if pages else await self._context.new_page()
+    def window_of(self, ctx, site: str) -> Window | None:
+        wanted = self._windows.get(site)
+        return next((w for w in ctx.desktop.windows() if w.id == wanted), None)
 
-    async def goto(self, ctx, url: str):
-        """Opens an address and waits until it can really be used."""
-        page = await ctx.guard(self._page())
-        if page.url not in ("about:blank", "chrome://newtab/", "chrome://new-tab-page/"):
-            page = await ctx.guard(self._context.new_page())
-        site = re.sub(r"^https?://(www\.)?|/.*$", "", url)
-        for attempt in (1, 2):
-            slow = asyncio.get_running_loop().call_later(6, ctx.note, f"Waiting for {site}. The internet is slow")
-            try:
-                await ctx.guard(page.goto(url, wait_until="domcontentloaded", timeout=PATIENCE))
-                break
-            except TooSlow:
-                raise Failed(f"{site} didn't open in a minute. Say “try again” when the internet is better.") from None
-            except Error as error:
-                if "ERR_ABORTED" in str(error):
-                    break  # the site sent us somewhere else, which is fine
-                if attempt == 2 or not any(sign in str(error) for sign in (*NO_INTERNET, "ERR_CONNECTION", "ERR_TIMED_OUT")):
-                    if not await _online():
-                        raise Failed("There's no internet right now. Say “try again” in a moment.") from None
-                    if "NAME_NOT_RESOLVED" in str(error):
-                        raise Failed(f"There's no website called {site}.") from None
-                    raise Failed(f"{site} won't open.") from None
-                await ctx.sleep(3)
-            finally:
-                slow.cancel()
-        await page.bring_to_front()
-        self._raise_window(ctx)
-        return page
+    async def show(self, ctx, url: str, fresh: bool = False) -> Window:
+        """Opens an address in its own window. A site that is already open is only brought forward, unless `fresh`."""
+        site, host = site_of(url), urlsplit(url).netloc
+        async with self._rooms.setdefault(site, asyncio.Lock()):  # one window per site, whoever asks
+            old = self.window_of(ctx, site)
+            if old and not fresh:
+                ctx.desktop.activate(old.id)
+                return old
+            if not await finds(host):
+                if await finds("www.google.com"):
+                    raise Failed(f"There's no website called {site}.")
+                raise Failed("There's no internet right now. Say “try again” in a moment.")
+            window = await self._new_window(ctx, url, site)
+            if old:
+                ctx.desktop.close(old.id)
+            await self._loaded(ctx, window.id, host, site)
+            return window
 
-    async def ready(self, ctx, locator, what: str) -> None:
+    async def _new_window(self, ctx, url: str, site: str) -> Window:
+        async with self._opening:  # so a new window is never mistaken for another job's
+            before = {w.id for w in ctx.desktop.windows()}
+            fresh = lambda: [w for w in ctx.desktop.windows() if w.id not in before and "munchi-chrome" in w.app]  # noqa: E731
+            PROFILE.mkdir(parents=True, exist_ok=True)
+            launch(*command("--new-window", url))
+            await ctx.wait_until(fresh, "Chrome to open", 40)
+            window = fresh()[0]
+            self._windows[site] = window.id
+        ctx.desktop.activate(window.id)
+        return window
+
+    async def _loaded(self, ctx, wid: int, host: str, site: str) -> None:
+        """Until a page has arrived, Chrome shows its address as the title."""
+        bare = re.sub(r"^www\.", "", host)
+
+        def ready():
+            window = next((w for w in ctx.desktop.windows() if w.id == wid), None)
+            if window is None:
+                raise Failed(f"The {site} window was closed.")
+            title = ENDING.sub("", window.title).strip()
+            return title and title not in ("New Tab", "Untitled", "about:blank", "Google Chrome") and not re.match(
+                rf"(?:https?://)?(?:www\.)?{re.escape(bare)}(?:/|$)", title)
+
         try:
-            await ctx.guard(locator.wait_for(state="visible", timeout=PATIENCE))
-        except TooSlow:
-            raise Failed(f"I waited a minute for {what}, but they never appeared. Say “try again”.") from None
-
-    def _raise_window(self, ctx) -> None:
-        for window in ctx.desktop.windows():
-            if "munchi-chrome" in window.app:
-                ctx.desktop.activate(window.id)
-                return
-
-    async def close(self) -> None:
-        if self._context:
-            await self._context.close()
-        if self._playwright:
-            await self._playwright.stop()
+            await ctx.wait_until(ready, site, 60)
+        except Failed as error:
+            if "closed" in str(error):
+                raise
+            raise Failed(f"{site} didn't open in a minute. Say “try again” when the internet is better.") from None

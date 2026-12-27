@@ -74,7 +74,7 @@ class Munchi:
             "voice": self.ear.voice.ready, "brain": self.runner.brain.ready,
             "whatsapp": self.settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID"),
             "email": self.settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
-            "busy": self.runner.busy, "history": self.store.recent()})
+            "jobs": [{"j": job.id, "words": job.words} for job in self.runner.jobs.values()], "history": self.store.recent()})
 
     # From the phone
 
@@ -129,8 +129,6 @@ class Munchi:
     # Listening
 
     def _listen(self, learn: bool) -> None:
-        if self.runner.busy and not self.runner.asking:
-            return
         self.learning = (self.learning or []) if learn else None
         self._quiet = Quiet()
         self.listening = True
@@ -164,10 +162,8 @@ class Munchi:
             self.runner.begin(heard.text, heard.audio)
 
     def _no(self, why: str) -> None:
-        if self.runner.asking:
-            self.emit({"t": "note", "text": why})
-        else:
-            self.emit({"t": "result", "ok": False, "text": why, "secs": 0})
+        # Not tied to a job, so it never looks as if a running job had failed.
+        self.emit({"t": "missed", "text": why})
 
     async def _learn(self) -> None:
         clip = self.ear.take_raw()
@@ -199,13 +195,13 @@ class Munchi:
         start = None
         while True:
             await asyncio.sleep(0.1)
-            if not self.runner.busy or self.runner.asking or time.monotonic() - self.desktop.moved_by_us < 1:
+            if not self.runner.on_screen or time.monotonic() - self.desktop.moved_by_us < 1:
                 start = None
                 continue
             at = self.desktop.pointer()
             start = start or at
             if abs(at[0] - start[0]) + abs(at[1] - start[1]) > MOUSE_NUDGE:
-                self.runner.stop("You moved the mouse, so I stopped")
+                self.runner.stop("You moved the mouse, so I stopped", only_screen=True)
                 start = None
 
 

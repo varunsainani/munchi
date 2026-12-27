@@ -20,7 +20,11 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 | Web | "Play lofi music on YouTube", "search Google for Karachi weather", "open Wikipedia" |
 | Messages | "Send a WhatsApp message to Rafay saying we are getting late", "send an email to Sara saying I will be ten minutes late" |
 | Day to day | "Set an alarm for six thirty AM", "add two thousand rupees udhaar for Ali", "who owes me money", "what did I do today" |
-| Control | "Stop", "undo that", "try again" |
+| Other languages | "Send a message to Rafay in Tamil saying we are getting late", "tell Sara in Urdu that I will call her later" |
+| Your own Chrome | "Open YouTube in my work profile", "open my work profile" |
+| Control | "Stop", "undo that", "try again", "pause the video" |
+
+**Several at once.** Keep talking while Munchi works: "play lofi music", "send a message to Rafay", "open Wikipedia". Web pages and quiet jobs run side by side. Typing and windows wait their turn, so nothing lands in the wrong place.
 
 These run at once, without an internet brain. With a free Gemini key, Munchi also understands harder requests and can write letters and emails.
 
@@ -28,6 +32,7 @@ These run at once, without an internet brain. With a free Gemini key, Munchi als
 
 - **Only your voice.** Munchi learns your voice in five sentences and ignores everyone else.
 - **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can't run commands of its own, delete files, pay, or touch passwords.
+- **Its own Chrome.** Websites open in a normal Chrome window with Munchi's own profile. Your profiles are only opened when you name one, and never read or controlled.
 - **Wait, ask, or stop.** Two people called Rafay means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
 - **You can always stop it.** Tap the button, say "stop", or move the mouse.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
@@ -77,6 +82,6 @@ cd android && ./gradlew testDebugUnitTest    # phone
 
 ## Built with
 
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (speech to text), [VoxLock](https://github.com/arbazsiddiqui/voxlock) (removes other voices) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) (checks who is speaking). [Playwright](https://playwright.dev) drives Chrome. The typefaces are Rozha One and Anek Latin, under the Open Font License.
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (speech to text), [VoxLock](https://github.com/arbazsiddiqui/voxlock) (removes other voices) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) (checks who is speaking). The typefaces are Rozha One and Anek Latin, under the Open Font License.
 
-Not ready yet: Urdu, the band itself, and calendar events.
+Not ready yet: spoken Urdu, the band itself, and calendar events.

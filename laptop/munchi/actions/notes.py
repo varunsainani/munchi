@@ -9,11 +9,11 @@ from pathlib import Path
 
 from ..desktop import launch
 from ..words import likeness, nice_time, rupees, when
-from .core import Failed, action, choice, number, text
+from .core import QUIET, Failed, action, choice, number, text
 
 
 @action(
-    "Set an alarm, a timer or a reminder.",
+    "Set an alarm, a timer or a reminder.", QUIET,
     kind=choice("alarm", "timer", "reminder"), time=text("when, as spoken, such as '6 am' or 'in 10 minutes'"),
     label=text("what to remind about", optional=True),
 )
@@ -35,7 +35,7 @@ def _known_person(ctx, said: str) -> str:
 
 
 @action(
-    "Write udhaar (credit) in the ledger.",
+    "Write udhaar (credit) in the ledger.", QUIET,
     person=text("who"), amount=number("how many rupees"),
     way=choice("owes_me", "i_owe", "paid_me", "i_paid", about="owes_me: they took credit. paid_me: they paid back"),
     note=text("what it was for", optional=True),
@@ -56,7 +56,7 @@ def _balance_line(name: str, total: int) -> str:
     return f"You owe {name} {rupees(-total)}" if total < 0 else f"{name} is all clear"
 
 
-@action("Read the udhaar ledger, for one person or everyone.", person=text("who. Leave out for everyone", optional=True))
+@action("Read the udhaar ledger, for one person or everyone.", QUIET, person=text("who. Leave out for everyone", optional=True))
 async def ledger_read(ctx, person: str = "") -> str:
     if person:
         name = _known_person(ctx, person)
@@ -70,7 +70,7 @@ async def ledger_read(ctx, person: str = "") -> str:
 
 
 @action(
-    "Look in the daily memory for what the user did or who they contacted.",
+    "Look in the daily memory for what the user did or who they contacted.", QUIET,
     day=choice("today", "yesterday"), about=text("a name or word to look for", optional=True),
     only=choice("messages", "everything", optional=True),
 )
@@ -88,7 +88,7 @@ async def memory(ctx, day: str, about: str = "", only: str = "everything") -> st
 
 @action(
     "Write a letter, note or document and open it in LibreOffice Writer.",
-    title=text("a short title"), body=text("the full text, with blank lines between paragraphs"),
+    title=text("a short title"), body=text("the full text, with blank lines between paragraphs, containing only facts the user said"),
 )
 async def write_document(ctx, title: str, body: str) -> str:
     folder = Path.home() / "Documents/Munchi"
@@ -120,11 +120,11 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-@action("Answer a short question or talk back when no other action fits.", words=text("the answer, one or two short sentences"))
+@action("Answer a short question or talk back when no other action fits.", QUIET, words=text("the answer, one or two short sentences"))
 async def answer(ctx, words: str) -> str:
     return words
 
 
-@action("Say that the request cannot be done with the actions available.", reason=text("one short sentence, plain words"))
+@action("Say that the request cannot be done with the actions available.", QUIET, reason=text("one short sentence, plain words"))
 async def cannot(ctx, reason: str) -> str:
     raise Failed(reason)

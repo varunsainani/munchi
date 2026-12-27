@@ -41,6 +41,8 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
     if not said:
         return None
     message = _message(tidy(text, ' ,.'), people)  # a message keeps its question mark
+    if message and TRANSLATE.search(said):
+        return None  # writing it in another language needs the brain
     if message:
         name, args = message
         body = args["message"]
@@ -54,7 +56,7 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
         return [(name, args)]
     if typed := re.match(r"type (?:in |the words? )?(.+)$", tidy(text, " "), re.I | re.S):
         return [("type_text", {"words": typed[1]})]  # exactly as said, with its full stop
-    if whole := _one(said):
+    if whole := _in_profile(said) or _one(said):
         return [whole]
     parts = [p for p in NEXT_TASK.split(said) if p.strip()]
     if len(parts) > 1:
@@ -66,6 +68,32 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
             calls += found
         return _merge(calls)
     return None
+
+
+PROFILE = re.compile(r"^(?P<task>.+)\s+(?:in|on|with|using|from|by)\s+(?:my |the )?(?P<who>[\w.' ]{2,30}?)(?:\s+chrome)?\s+(?:profile|account)$", re.I)
+ONLY_PROFILE = re.compile(
+    r"^(?:open|launch|start|switch to|go to)\s+(?:up\s+)?(?:(?:google )?chrome\s+(?:in |with |using |on )?)?(?:my |the )?"
+    r"(?P<who>[\w.' ]{2,30}?)(?:\s+chrome)?\s+(?:profile|account)(?:\s+(?:in|on|of)\s+(?:google )?chrome)?$", re.I)
+
+
+def _in_profile(said: str) -> Call | None:
+    """'Open YouTube in my work profile' means the user's own Chrome, not Munchi's."""
+    if (found := PROFILE.match(said)) and (call := _one(found["task"])):
+        name, args = call
+        if name in ("open_website", "search", "play_video"):
+            return name, {k: v for k, v in args.items() if k != "browser"} | {"profile": found["who"]}
+        if name == "open_app" and re.fullmatch(r"(?:google )?chrome|browser", args["name"], re.I):
+            return "open_chrome_profile", {"profile": found["who"]}
+    if found := ONLY_PROFILE.match(said):
+        return "open_chrome_profile", {"profile": found["who"]}
+    return None
+
+
+LANGUAGE = (r"(?:roman urdu|urdu|hindi|tamil|punjabi|sindhi|pashto|balochi|saraiki|arabic|persian|farsi|turkish|french|german|spanish|"
+            r"italian|chinese|japanese|korean|russian|portuguese|bengali|bangla|telugu|english)")
+TRANSLATE = re.compile(
+    # "in Tamil" is often heard as "and Tamil"
+    rf"\b(?:in|and|an|into|on) {LANGUAGE}\b\s*(?:saying|that|say|telling|to say|and say|:|,)|\bin {LANGUAGE}\W*$|\btranslate\b|\b{LANGUAGE} (?:message|msg|text|email|mail)\b", re.I)
 
 
 def _merge(calls: list[Call]) -> list[Call]:
@@ -147,7 +175,7 @@ def _as_said(value: str, said: str) -> str:
 
 
 _FIXED = {"dark", "light", "switch", "down", "mute", "unmute", "wifi", "bluetooth", "close", "focus", "left", "right",
-          "play", "pause", "next", "previous", "time", "date", "battery", "today", "yesterday", "alarm", "timer", "reminder"}
+          "play", "pause", "next", "previous", "chrome", "firefox", "time", "date", "battery", "today", "yesterday", "alarm", "timer", "reminder"}
 
 
 def _level(kind: str):
@@ -185,9 +213,9 @@ def _open(m):
     name = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:app|application|website|site)$", "", m["name"]).strip()
     if re.search(r"\b(?:file|folder|document|pdf)\b", m["name"]) and name not in ("files", "file manager"):
         return "open_file", {"name": re.sub(r"\b(?:file|folder|document|called|named)\b", "", name).strip() or name}
-    browser = re.search(r"^(.*?)\s+(?:in|on|with)\s+(firefox|chrome|google chrome)$", name)
+    browser = re.search(r"^(.*?)\s+(?:in|on|with)\s+(?:my\s+(?:own\s+)?)?(firefox|chrome|google chrome)$", name)
     if browser and address_for(browser[1]):
-        return "open_website", {"site": browser[1], **({"browser": "firefox"} if browser[2] == "firefox" else {})}
+        return "open_website", {"site": browser[1], "browser": "firefox" if browser[2] == "firefox" else "chrome"}
     if address_for(name):
         return "open_website", {"site": name}
     return ("open_app", {"name": name}) if len(name.split()) <= 4 else None
@@ -231,6 +259,9 @@ RULES: list[tuple[str, object]] = [
     # Switches
     (rf"(?:turn|switch) (?P<s>on|off) (?:the |my )?{THING}(?: mode)?|(?:turn|switch) (?:the |my )?{THING.replace('what', 'what2')} (?P<s2>on|off)",
      lambda m: ("switch", {"what": SWITCH[re.sub(r'wi.?fi', 'wifi', m["what"] or m["what2"])], "state": m["s"] or m["s2"]})),
+    # Turning notifications off means turning do not disturb on.
+    (r"(?:turn|switch) (?P<s>on|off) (?:all )?(?:the |my )?notifications|(?:turn|switch) (?:all )?(?:the |my )?notifications (?P<s2>on|off)|(?P<m>mute|silence|stop|hide) (?:all )?(?:the |my )?notifications",
+     lambda m: ("switch", {"what": "do_not_disturb", "state": "off" if (m["s"] or m["s2"]) == "on" else "on"})),
     (rf"(?P<s>enable|disable) (?:the )?{THING}",
      lambda m: ("switch", {"what": SWITCH[re.sub(r'wi.?fi', 'wifi', m["what"])], "state": "on" if m["s"] == "enable" else "off"})),
     # The laptop

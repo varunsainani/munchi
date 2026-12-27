@@ -12,6 +12,12 @@ class Stopped(Exception):
     """The user said stop."""
 
 
+# How an action shares the laptop with others that run at the same time.
+SCREEN = "screen"  # windows, keys, settings on show: strictly one after the other
+WEB = "web"        # its own page in Munchi's Chrome: side by side
+QUIET = "quiet"    # nothing on the screen: at once, whatever else is going on
+
+
 @dataclass(frozen=True)
 class Action:
     name: str
@@ -19,18 +25,19 @@ class Action:
     params: dict[str, dict]
     required: tuple[str, ...]
     run: Callable[..., Awaitable[str]]
+    uses: str = SCREEN
 
 
 REGISTRY: dict[str, Action] = {}
 
 
-def action(about: str, /, **params: dict):
+def action(about: str, uses: str = SCREEN, /, **params: dict):
     """Registers a function. Parameters without 'optional' must be given."""
 
     def register(run):
         clean = {k: {a: b for a, b in v.items() if a != "optional"} for k, v in params.items()}
         needed = tuple(k for k, v in params.items() if not v.get("optional"))
-        REGISTRY[run.__name__] = Action(run.__name__, about, clean, needed, run)
+        REGISTRY[run.__name__] = Action(run.__name__, about, clean, needed, run, uses)
         return run
 
     return register

@@ -62,18 +62,23 @@ def windows_of(ctx, app: Gio.DesktopAppInfo) -> list:
     return [w for w in ctx.desktop.windows() if any(m in w.app.split() or m == w.app for m in marks)]
 
 
+# These reopen the user's last files, so typing would land in them. Always start with a blank page instead.
+BLANK_PAGE = {"org.gnome.TextEditor.desktop": ("gnome-text-editor", "--standalone")}
+
+
 async def bring_up(ctx, app: Gio.DesktopAppInfo) -> None:
     """Opens the app, or brings it forward if it is already open."""
-    open_now = windows_of(ctx, app)
+    blank = BLANK_PAGE.get(app.get_id())
+    open_now = [] if blank else windows_of(ctx, app)
     if open_now:
         ctx.desktop.activate(open_now[0].id)
         await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == open_now[0].id, app.get_name(), 5)
         return
     before = {w.id for w in ctx.desktop.windows()}
-    launch("gio", "launch", app.get_filename())
-    await ctx.wait_until(
-        lambda: windows_of(ctx, app) or {w.id for w in ctx.desktop.windows()} - before, f"{app.get_name()} to open", 40)
-    fresh = windows_of(ctx, app) or [w for w in ctx.desktop.windows() if w.id not in before]
+    launch(*(blank or ("gio", "launch", app.get_filename())))
+    fresh = lambda: [w for w in windows_of(ctx, app) if w.id not in before] or [w for w in ctx.desktop.windows() if w.id not in before]  # noqa: E731
+    await ctx.wait_until(fresh, f"{app.get_name()} to open", 40)
+    fresh = fresh()
     ctx.desktop.activate(fresh[0].id)
     await ctx.settle(fresh[0].id, app.get_name())
 

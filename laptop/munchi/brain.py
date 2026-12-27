@@ -22,6 +22,7 @@ import numpy as np
 
 from .actions import Failed, tools
 from .config import Settings
+from .rules import LANGUAGE, TRANSLATE
 
 log = logging.getLogger("munchi.brain")
 
@@ -33,12 +34,16 @@ RULES = """You are the brain of Munchi, a voice assistant that operates the user
 Turn the user's spoken request into calls to the given functions, in the order they should happen.
 
 - Speech recognition makes mistakes, especially with names. Use the contact list and common sense to work out what was meant.
+- If the name the user said fits more than one contact, pass the name exactly as it was said. Never choose one of them.
+- "In Tamil" or another language is often misheard as "and Tamil". A contact is never called a language.
+- "Turn off notifications" means do_not_disturb on. If the user wants to focus or rest for some minutes, also set a timer for that time.
 - "Udhaar" means credit and is often misheard, for example as "a tofer", "a tarford" or "the door". A person, an amount and a word like that mean the ledger.
 - Do exactly what was asked and nothing more. Never add a message, a recipient or an amount the user did not say.
 - If no function does what was asked, call `cannot`. Do not offer something similar instead: searching for pizza is not ordering pizza.
 - If a message needs something you do not know, such as a password, a number, an address or a file, call `cannot` and say what is missing.
 - Keep the user's own words for WhatsApp messages. Only fix obvious recognition mistakes.
-- For emails and documents, write clear, polite, complete text in the user's voice, using only facts the user gave. Never invent reasons, doctors, dates, places or promises, and never leave placeholders in square brackets.
+- If the user names a language for a message, email or document, write it in that language and its own script, natural and polite, with the same meaning. "Roman Urdu" means Urdu in English letters. Send only the translation.
+- For emails and documents, write clear, polite, complete text in the user's voice, using only facts the user gave. Add no reason, detail or promise of your own. If the user says "I have a fever", do not add that a doctor or anyone "advised rest", and do not guess whether it is a school, college or office. Never leave placeholders in square brackets.
 - If the user asks a question you can answer in one or two sentences, call `answer`.
 - Reply only with function calls."""
 
@@ -66,12 +71,19 @@ class Brain:
         owner = self.settings.get("OWNER_NAME") or "unknown"
         return f"Now: {datetime.now():%A %d %B %Y, %I:%M %p}. The user's name: {owner}. Contacts: {people}."
 
+    def _request(self, words: str) -> str:
+        request = f"{self._situation()}\n\nThe laptop heard: {words}"
+        if language := wanted_language(words):
+            how = f"in {language.title()}" + (", in the letters of that language" if language in LETTERS else ", in English letters" if "roman" in language else "")
+            request += f"\n\nThe user wants the message TRANSLATED. Write the `message` {how}. Do not send the English words."
+        return request
+
     async def think(self, words: str, audio: np.ndarray | None = None) -> list[tuple[str, dict]]:
         if not self.ready:
             raise Failed("I only know my instant commands so far. Add a Gemini key and I'll understand much more.")
         waiting = self._brains()
         running: dict[asyncio.Task, str] = {}
-        until = time.monotonic() + PATIENCE
+        until, missed = time.monotonic() + PATIENCE, ""
         try:
             while (left := until - time.monotonic()) > 0 and (waiting or running):
                 if waiting:
@@ -82,6 +94,10 @@ class Brain:
                 for task in done:
                     name = running.pop(task)
                     if task.exception() is None and task.result():
+                        if language := missed_language(words, task.result()):
+                            log.warning("%s did not write in %s", name, language)
+                            missed = language
+                            continue
                         log.info("%s answered", name)
                         return _no_blind_messages(task.result()[:8])
                     if task.exception() and not isinstance(task.exception(), BrainDown):
@@ -90,6 +106,8 @@ class Brain:
         finally:
             for task in running:
                 task.cancel()
+        if missed:
+            raise Failed(f"I couldn't write it in {missed} just now, so I didn't send it. Say “try again”.")
         raise Failed("My brain isn't answering right now. Say “try again”, or use a simpler command.")
 
     def _brains(self) -> list:
@@ -112,7 +130,7 @@ class Brain:
             raise BrainDown("sent something unreadable") from error
 
     async def _gemini(self, model: str, words: str, audio: np.ndarray | None) -> list[tuple[str, dict]]:
-        heard = [{"type": "text", "text": f"{self._situation()}\n\nThe laptop heard: {words}"}]
+        heard = [{"type": "text", "text": self._request(words)}]
         if audio is not None and len(audio) and self.settings.get("SEND_VOICE_TO_BRAIN").lower() == "yes":
             # Off unless the user allows it. The recording settles names and words that the laptop misheard.
             heard.append({"type": "audio", "mime_type": "audio/wav", "data": base64.b64encode(_wav(audio)).decode()})
@@ -131,7 +149,7 @@ class Brain:
         data = await self._post(
             self.groq_url, {"Authorization": f"Bearer {self.settings.get('GROQ_API_KEY')}"},
             {"model": self.settings.get("GROQ_MODEL", "openai/gpt-oss-120b"), "tools": listed, "tool_choice": "required", "temperature": 0,
-             "messages": [{"role": "system", "content": RULES}, {"role": "user", "content": f"{self._situation()}\n\nThe laptop heard: {words}"}]})
+             "messages": [{"role": "system", "content": RULES}, {"role": "user", "content": self._request(words)}]})
         calls = []
         try:
             for call in data["choices"][0]["message"].get("tool_calls") or []:
@@ -139,6 +157,40 @@ class Brain:
         except (KeyError, IndexError, ValueError) as error:
             raise BrainDown("sent something unreadable") from error
         return calls
+
+
+ARABIC = "\u0600-\u06ff"
+LETTERS = {
+    "tamil": "\u0b80-\u0bff", "urdu": ARABIC, "sindhi": ARABIC, "pashto": ARABIC, "balochi": ARABIC, "saraiki": ARABIC, "arabic": ARABIC,
+    "persian": ARABIC, "farsi": ARABIC, "hindi": "\u0900-\u097f", "punjabi": ARABIC + "\u0a00-\u0a7f", "bengali": "\u0980-\u09ff",
+    "bangla": "\u0980-\u09ff", "telugu": "\u0c00-\u0c7f", "chinese": "\u4e00-\u9fff", "japanese": "\u3040-\u30ff\u4e00-\u9fff",
+    "korean": "\uac00-\ud7af", "russian": "\u0400-\u04ff",
+}
+
+
+def wanted_language(words: str) -> str:
+    asked = re.search(rf"\b(?:in|and|an|into|on)\s+({LANGUAGE})\b|\b({LANGUAGE})\s+(?:message|msg|text|e-?mail|mail)\b", words, re.I)
+    return (asked[1] or asked[2]).lower() if asked and TRANSLATE.search(words) else ""
+
+
+def missed_language(words: str, calls: list[tuple[str, dict]]) -> str:
+    """Names the language the user asked for when a message was not written in it. Empty means all is well."""
+    language = wanted_language(words)
+    if not language:
+        return ""
+    for name, args in calls:
+        message = str(args.get("message", ""))
+        if name not in ("send_whatsapp", "send_email") or not message:
+            continue
+        flat = lambda text: re.sub(r"\W+", " ", text).strip().lower()  # noqa: E731
+        copied = language != "english" and len(flat(message)) > 12 and flat(message) in flat(words)
+        letters = LETTERS.get(language)
+        right = len(re.findall(f"[{letters}]", message)) if letters else 0
+        # Names may stay in English letters, but a third alphabet in the middle of a word is a slip.
+        mixed = letters and re.search(rf"[^\W\d_a-zA-Z{letters}]", message)
+        if copied or mixed or (letters and right < 0.5 * len(re.findall(r"[^\W\d_]", message))):
+            return language.capitalize()
+    return ""
 
 
 UNKNOWN_THING = re.compile(
