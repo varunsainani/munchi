@@ -186,3 +186,18 @@ async def test_the_brain_knows_the_windows(app):
     await say(app, "Munchi please do something clever with that one")
     seen = asked[0]
     assert "Karachi weather" in seen and "opened by Munchi, on the left, in front" in seen and "the user's own" in seen
+
+
+async def test_the_first_video_is_not_the_name_of_a_button(app):
+    brain_says(app, [("press", {"number": 1, "last": "yes"})])
+    ok, text = await say(app, "Munchi please play the first video for me now")
+    assert ok and app.state["pressed"] == [ITEMS[1].name]
+
+
+async def test_uses_the_page_it_opened_when_a_terminal_is_in_front(app):
+    app.recent.add("site", "mail", app.window.id, url="https://mail.example")
+    terminal = app.desktop.add("work", "gnome-terminal")
+    app.desktop.activate = lambda wid: setattr(app.desktop, "front", wid)
+    assert app.desktop.front == terminal.id
+    ok, _ = await say(app, "click compose")
+    assert ok and app.desktop.front == app.window.id

@@ -104,7 +104,8 @@ class BrainDown(Exception):
 class Brain:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(25, connect=6))
+        # An open connection is kept, because making a new one can take seconds on bad Wi-Fi.
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(25, connect=3), limits=httpx.Limits(keepalive_expiry=300))
         self.gemini_url, self.groq_url = GEMINI, GROQ
         self._resting: dict[str, float] = {}
 

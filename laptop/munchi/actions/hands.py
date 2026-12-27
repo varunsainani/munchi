@@ -19,15 +19,23 @@ NEVER = re.compile(
     r"donate|add card|deactivate|close (?:my )?account|log ?out|sign ?out|unsubscribe|empty (?:bin|trash))\b", re.I)
 SENDS = re.compile(r"^(?:send|post|publish|share|tweet|reply all|submit)\b", re.I)
 MAY_SEND = re.compile(r"\b(?:send|post|publish|share|tweet|reply|submit|message|mail|email|write to|tell|comment)\b", re.I)
+TERMINAL = re.compile(r"terminal|konsole|xterm|kitty|tilix|alacritty")
 NOT_THERE = re.compile(r"\b(?:not|n't|no)\b.{0,30}\b(?:contain|mention|provide|provided|information|include|list|say|specify|specified|show)", re.I)
 SCREEN_TOO_DARK = 9  # fewer things than this in a Chrome window means its pages are hidden from us
 
 
 async def front(ctx) -> Window:
     window = ctx.desktop.active()
+    if window is None or TERMINAL.search(window.app):  # then the page Munchi opened last is meant
+        last = ctx.recent.last("site", "video", "app", windows=ctx.open_windows())
+        there = next((w for w in ctx.desktop.windows() if last and w.id == last.window), None)
+        if there and not TERMINAL.search(there.app):
+            ctx.desktop.activate(there.id)
+            await ctx.sleep(0.3)
+            window = there
     if window is None:
         raise Failed("No window is open.")
-    if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", window.app):
+    if TERMINAL.search(window.app):
         raise Failed("The terminal is in front, and I don't work in there. Open the window you mean first.")
     window = next((w for w in ctx.desktop.windows() if w.id == window.id), window)
     if is_users_own(window):
@@ -110,8 +118,9 @@ async def click(ctx, name: str) -> str:
     window = await front(ctx)
     async with ctx.step(f"Find “{name}”"):
         found = screen.matching(name, (await look(ctx, window))[0])
-        if not found:
-            raise Failed(f"I can't see “{name}” in this window.")
+    if not found:  # "the first video" is not a name, so look and decide
+        return await operate(ctx, f"press or open: {name}")
+    async with ctx.step(f"Choose “{name}”"):
         different = list(dict.fromkeys(item.name for item in found))
         item = found[0]
         if len(different) > 1:

@@ -282,3 +282,30 @@ async def test_an_app_that_was_open_before_is_not_closed(desk, monkeypatch):
     await desk.begin_calls("open notes", [("open_app", {"name": "notes"})]).task
     await desk.begin("close everything you opened")
     assert editor.id in desk.desktop.open
+
+
+async def test_the_new_page_goes_to_the_side_not_the_old_one(desk):
+    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
+    old = mine(desk)[0]
+    await desk.begin_calls("On the right side, open another tab and search milk", [
+        ("window", {"move": "right"}), ("shortcut", {"what": "new_tab"}), ("search", {"query": "milk", "another": "yes"})]).task
+    new = next(i for i in mine(desk) if i != old)
+    assert (new, "right") in desk.placed and old not in [wid for wid, _ in desk.placed]
+
+
+async def test_put_it_left_and_open_mail_keeps_its_order(desk):
+    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
+    old = mine(desk)[0]
+    await desk.begin_calls("put it on the left and open github", [("window", {"move": "left"}), ("open_website", {"site": "github"})]).task
+    assert desk.placed == [(old, "left")]
+
+
+@pytest.mark.parametrize("name,title,same", [
+    ("Only King Moves - YouTube - Audio playing - Google Chrome", "Only King Moves - YouTube - Google Chrome", True),
+    ("(1) Hits - YouTube - Audio playing - Google Chrome", "Hits - YouTube - Google Chrome", True), ("Hits - YouTube - Google Chrome - Nadia", "(3) Hits - YouTube - Google Chrome", True),
+    ("Mail - Google Chrome", "Hits - Google Chrome", False), ("", "Hits", False), ("Hits", "", False),
+])
+def test_chrome_adds_words_to_its_name(name, title, same):
+    from munchi.eyes import same_title
+
+    assert same_title(name, title) is same

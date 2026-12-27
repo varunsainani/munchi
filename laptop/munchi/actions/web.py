@@ -294,7 +294,7 @@ async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: lis
             await close_ours(ctx, before.window)  # two songs at once help nobody
         ctx.recent.add("video", title, window.id, url=url, video=key, query=query, seen=seen, profile=chosen.label if chosen else "")
         await really_playing(ctx, title, window.pid)
-    return f"Playing {title[:60]}" + (f" in your {chosen.label} profile" if chosen else "")
+    return f"Playing {title[:60]}"
 
 
 @action(

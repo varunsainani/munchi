@@ -26,14 +26,31 @@ POLITE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|hello)\s+)?(?:munchi|munchie|munshi|monkey)?[\s,.!]*"
     r"(?:(?:please|kindly|now|so|um+|uh+|and|also|then|okay|ok|alright|well|can you|could you|will you|would you|i want you to|i want to|i need you to)[\s,]+)*", re.I)
 VERBS = (r"(?:open|launch|start|close|play|pause|set|turn|switch|change|search|google|send|write|make|take|lock|mute|unmute|"
-         r"remind|show|tell me|check|click|press|bring|put|move|read|resume|go|increase|decrease|raise|lower|minimi[sz]e|maximi[sz]e|type|scroll|save|add|undo)")
+         r"remind|show|tell me|check|click|press|bring|put|move|read|resume|go|increase|decrease|raise|lower|minimi[sz]e|maximi[sz]e|type|scroll|save|add|undo|shift|place|drag|slide)")
 NEXT_TASK = re.compile(rf"[\s,.]+(?:and\s+then|and\s+also|then|and|also)\s+(?={VERBS}\b)", re.I)
 APP = r"(?:whats\s?app|wp|watsapp)"
 SAYING = r"(?:\s*[,:]?\s*(?:saying|that says|that said|to say|telling (?:him|her|them)|tell (?:him|her|them)|and say|say|that|with(?: the)? (?:message|text))\b[\s,:]*(?:that\s+)?|\s*[:,]\s*)"
 
 
+# What the recognisers write when someone here says "that Chrome tab too". Only next to words that make it certain.
+HEARD_WRONG = [
+    (re.compile(r"\b(?:date|dat|debt|their|dead)(?=,? (?:google |chrome |youtube |browser )?(?:chrome|tab|tabs|tape|tapes|window|profile|page|video|song|one|website)\b)", re.I), "that"),
+    (re.compile(r"\b(chrome|google|browser|youtube|new|another|other|this|that|the|close|switch|last|first|second|next|previous) (?:tape|tap|type|tip|top|tub|tabe|tapp)\b", re.I), r"\1 tab"),
+    (re.compile(r"\b(chrome|google|browser|youtube|new|another|other|these|those|all|the|all the) (?:tapes|taps|types|tips)\b", re.I), r"\1 tabs"),
+    (re.compile(r"\bopen another (?:group|grew|croup)\b", re.I), "open another tab"),
+    (re.compile(r"\b(tab|tabs|window|page|one|video) (?:2|two|to)$", re.I), r"\1 too"),
+    (re.compile(r"\b(?:ship|chef|shipped|sift|sheft) (?=(?:it|that|this|the)\b.*\b(?:left|right)\b)", re.I), "shift "),
+]
+
+
+def mend(text: str) -> str:
+    for pattern, right in HEARD_WRONG:
+        text = pattern.sub(right, text)
+    return text
+
+
 def tidy(text: str, ends: str = " ,.!?") -> str:
-    text = text.replace("’", "'").replace("“", '"').replace("”", '"').strip()
+    text = mend(text.replace("’", "'").replace("“", '"').replace("”", '"').strip())
     return POLITE.sub("", text, count=1).strip(ends) if text else ""
 
 
@@ -375,6 +392,9 @@ def bare(query: str) -> str:
 
 
 RULES: list[tuple[str, object]] = [
+    (r"(?:move|put|shift|switch|place|drag|slide|bring|set|take)(?P<n>(?: (?!to\b|on\b|in\b|into\b)[\w,']+){1,5}?),?(?: to| on| onto| in| into| at)?(?: the| my)? (?P<s>left|right)(?:[- ]?hand)?(?: side| half)?(?: of the screen)?(?: too| also| as well)?",
+     lambda m: ("window", {"move": m["s"].lower(), **_which(m["n"].strip(" ,"))})),
+    (r"close (?P<n>(?:that|the)(?: (?:chrome|google|youtube|browser|last|other))? (?:tab|page|one|profile)|that(?: (?:chrome|google|youtube|browser|last|other))? window)(?: too| also| as well)?", lambda m: ("window", {"move": "close", "name": m["n"].lower()})),
     # "Close" is often heard as "post", "pose" or "clothes". Nothing else makes sense in front of these words.
     (r"(?:now |then )?(?:close|shut|post|pose|clothes|cloths|cause|chose|closed|hose|goes|quit) (?:down )?(?:everything|all|all|(?:all )?(?:the |those |these )?(?:chrome )?(?:windows|things|pages|tabs|tapes|profiles|profile|apps|websites)|every (?:window|tab|profile|thing))(?: that)? (?:you(?:'ve| have)?|munchi) (?:just )?open(?:ed)?",
      lambda m: ("close_opened", {})),
@@ -462,7 +482,9 @@ RULES: list[tuple[str, object]] = [
      lambda m: ("search", {"query": bare(m["q"]), "where": m["w"].split()[-1] if m["w"] in ("youtube", "google", "maps", "google maps") else "google"})),
     (r"google (?P<q>(?!chrome|maps|drive|calendar|docs).+)", lambda m: ("search", {"query": bare(m["q"]), "where": "google"})),
     (r"(?:pause|stop) (?:the )?(?!(?:it|that|this)$).{2,40}", lambda m: ("media", {"what": "pause"})),
-    (r"(?:open youtube and )?play (?P<q>.+?)(?: on youtube| in youtube| from youtube)?", lambda m: ("play_video", {"query": m["q"]})),
+    (r"(?:play|open|click|press|start|watch) (?:on )?(?:the )?(?P<n>(?:first|1st|second|2nd|third|3rd|fourth|fifth|last|top|next) (?:video|one|result|link|song|item|option)|one at the top)(?: (?:there|here|for me|now|please|on (?:the|this) page))*",
+     lambda m: ("click", {"name": f"the {m['n']}"})),
+    (r"(?:open youtube and )?play (?P<q>.+?)(?: on youtube| in youtube| from youtube)?", lambda m: None if NEXT_TASK.search(m["q"]) else ("play_video", {"query": m["q"]})),
     # Alarms
     (rf"(?:set|put|make|start|create)(?: up)? (?:me )?(?:an? |the )?(?P<kind>alarm|timer) (?P<time>{TIME})", _alarm),
     (rf"wake me up (?P<time>{TIME})", _alarm),

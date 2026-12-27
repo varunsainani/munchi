@@ -189,8 +189,8 @@ async def test_profile_conversation(talk):
     await talk("close it")
     assert await talk("reopen it") == "youtube is open in your Nadia Example profile", "it comes back where it was"
     assert "From now on" in await talk("always use my work profile")
-    assert await talk("play lofi music") == "Playing lofi music number 1 in your Work profile"
-    assert "in your Work profile" in await talk("play another one")
+    assert await talk("play lofi music") == "Playing lofi music number 1"
+    assert "number 2" in await talk("play another one")
     await talk("use your own chrome")
     assert await talk("open wikipedia") == "wikipedia is open"
     assert talk.munchi.profiles_used == ["Nadia Example", "Nadia Example", "Work", "Work"]

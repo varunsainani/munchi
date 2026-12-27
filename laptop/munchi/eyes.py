@@ -43,6 +43,16 @@ def _start() -> None:
         _ready = True
 
 
+def same_title(name: str, title: str) -> bool:
+    """Chrome tells assistive tools more than it writes in the title, such as "Audio playing"."""
+    def plain(text: str) -> str:
+        text = re.sub(r"\s+-\s+(?:Audio (?:playing|muted)|Camera(?: or microphone)? recording|Microphone recording|(?:High )?memory usage[^-]*|Network error|Tab content shared|[^-]* sharing [^-]*)(?=\s+-\s|$)", "", text, flags=re.I)
+        return re.sub(r"^\(\d+\)\s*", "", text).strip()
+
+    name, title = plain(name), plain(title)
+    return bool(name) and (name == title or title.startswith(name) or name.startswith(title)) and bool(title)
+
+
 def _frame(pid: int, title: str):
     """The window with this title that belongs to this program."""
     desk, best = Atspi.get_desktop(0), None
@@ -57,7 +67,7 @@ def _frame(pid: int, title: str):
                 if frame is None:
                     continue
                 name = frame.get_name() or ""
-                if name == title or (name and (title.startswith(name) or name.startswith(title))):
+                if same_title(name, title):
                     return frame
                 if frame.get_state_set().contains(Atspi.StateType.ACTIVE):
                     best = frame
@@ -93,7 +103,7 @@ def tabs(pid: int, title: str) -> tuple[int, str, list[str]]:
         frame = _frame(pid, title)
         try:
             name = (frame.get_name() or "") if frame else ""
-            if not name or not (name == title or title.startswith(name) or name.startswith(title)):
+            if not same_title(name, title):
                 return 0, "", []
             queue, found, address, count, buttons = deque([frame]), 0, "", 0, []
             while queue and count < 3000:

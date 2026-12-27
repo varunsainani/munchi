@@ -363,7 +363,7 @@ class Runner:
             if why := not_ours(job.words):
                 raise Failed(why)
             job.by_brain = True
-            return self._checked(job.given, job.words)
+            return self._checked(in_order(job.given, job.words), job.words)
         found = self._read(job.words)
         if not found and (why := not_ours(job.words)):
             raise Failed(why)
@@ -486,6 +486,22 @@ class Runner:
         await self._tell_others()
         self.emit({"t": "result", "ok": ok, "text": result, "secs": math.ceil((time.monotonic() - began) * 10) / 10, "j": job.id})
         return ok
+
+
+OPENS = ("open_website", "search", "search_site", "play_video", "play_more", "open_app", "open_chrome_profile", "open_file", "open_again")
+
+
+def in_order(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
+    """'On the right side open another tab' places the new window, so it has to be there first."""
+    places = lambda call: call[0] == "window" and call[1].get("move") in ("left", "right", "maximise")  # noqa: E731
+    fresh = lambda call: call[0] in OPENS or call == ("shortcut", {"what": "new_tab"})  # noqa: E731
+    first = next((i for i, call in enumerate(calls) if places(call)), None)
+    if first is None or not any(fresh(call) for call in calls[first + 1:]) or any(fresh(call) for call in calls[:first]):
+        return calls
+    if not re.search(r"\b(?:another|new|second|also open|side,? (?:open|play|search|show|start))\b", words, re.I):
+        return calls  # "put it left and open mail" is meant in that order
+    moved = (calls[first][0], {**calls[first][1], "name": "it"})
+    return [*calls[:first], *calls[first + 1:], moved]
 
 
 def in_short(results: list[str]) -> str:
