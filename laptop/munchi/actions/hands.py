@@ -50,9 +50,9 @@ async def front(ctx) -> Window:
     return window
 
 
-async def look(ctx, window: Window, just_opened: bool = False) -> tuple[list[Item], str]:
+async def look(ctx, window: Window, just_opened: bool = False, tries: int = 12) -> tuple[list[Item], str]:
     items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
-    for _ in range(12):  # a page that has just opened describes itself a moment later
+    for _ in range(tries):  # a page that has just opened describes itself a moment later
         if len(items) >= SCREEN_TOO_DARK or "chrome" not in window.app:
             break
         await ctx.sleep(0.4)
@@ -170,7 +170,7 @@ async def read_screen(ctx, question: str) -> str:
         picture = await asyncio.to_thread(screen.picture) if ctx.settings.get("SEE_SCREEN", "yes").lower() != "no" else b""
         if window and not (picture and WHOLE_SCREEN.search(question)):  # for the screen as a whole the picture says it all
             try:
-                await look(ctx, window)
+                await look(ctx, window, tries=3 if picture else 12)
             except Failed:
                 pass  # its words can't be read, but the picture still shows it
             words = (await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True))[1]

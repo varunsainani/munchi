@@ -233,12 +233,12 @@ async def search_site(ctx, site: str, query: str, profile: str = "", another: st
     url = search_address(site, query)
     if not url:
         raise Failed(f"I don't know the address of {site}.")
-    profile = usual(ctx, profile)
+    named, profile = bool(profile), usual(ctx, profile)
     chosen = await pick_profile(ctx, profile) if profile else None
     async with ctx.step(f"Find {query} on {site}"):
         window, chosen = await show_page(ctx, url, chosen, another)
     ctx.recent.add("site", site, window.id, url=url, query=query, profile=chosen.label if chosen else "")
-    return f"Here is {query} on {site}" + (f", in your {chosen.label} profile" if chosen else "")
+    return f"Here is {query} on {site}" + (f", in your {chosen.label} profile" if chosen and named else "")
 
 
 @action(
