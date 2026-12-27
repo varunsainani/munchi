@@ -3,6 +3,7 @@ munchi pair       show the QR code for the phone
 munchi phone      pair a phone plugged in by USB
 munchi chrome     sign in to websites in Munchi's own Chrome
 munchi contact    add someone Munchi may message
+munchi key        add a key safely: gemini, groq, whatsapp, email or name
 munchi check      see what is set up
 munchi try "..."  run one command without the phone"""
 
@@ -22,7 +23,7 @@ from . import config
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "contact", "check", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "contact", "key", "check", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
@@ -33,7 +34,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
     {"run": lambda: run(settings, not args.no_bar), "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
-     "chrome": chrome, "contact": lambda: contact(args), "check": lambda: check(settings),
+     "chrome": chrome, "contact": lambda: contact(args), "check": lambda: check(settings), "key": lambda: key(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
 
@@ -87,6 +88,54 @@ def contact(args) -> None:
         sys.exit('Example: munchi contact "Rafay Khan" --whatsapp 923001234567 --email rafay@example.com')
     config.save_contact(config.Contact(name, re.sub(r"\D", "", args.whatsapp), args.email.strip()))
     print(f"Saved {name}. Restart Munchi to use it.")
+
+
+KEYS = {
+    "gemini": [("GEMINI_API_KEY", "Gemini key", True)],
+    "groq": [("GROQ_API_KEY", "Groq key", True)],
+    "whatsapp": [("WHATSAPP_TOKEN", "WhatsApp access token", True), ("WHATSAPP_PHONE_ID", "Phone number ID", False)],
+    "email": [("GMAIL_ADDRESS", "Gmail address", False), ("GMAIL_APP_PASSWORD", "16 letter app password", True)],
+    "name": [("OWNER_NAME", "Your name, as it should appear in messages", False)],
+}
+
+
+def key_problem(name: str, value: str) -> str:
+    """Asks the service itself whether the key works. Empty means it does."""
+    import httpx
+
+    url, header = {
+        "GEMINI_API_KEY": ("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {"x-goog-api-key": value}),
+        "GROQ_API_KEY": ("https://api.groq.com/openai/v1/models", {"Authorization": f"Bearer {value}"}),
+    }.get(name, ("", {}))
+    if not url:
+        return ""
+    try:
+        code = httpx.get(url, headers=header, timeout=20).status_code
+    except httpx.HTTPError:
+        return "I couldn't reach the internet to check it. Try again in a moment."
+    if code in (400, 401, 403):
+        return "That key was refused. Copy the whole key and try again."
+    return "" if code == 200 else f"The service answered with code {code}. Try again in a moment."
+
+
+def key(words: list[str]) -> None:
+    from getpass import getpass
+
+    what = (words or [""])[0].lower()
+    if what not in KEYS:
+        sys.exit("Which one? For example: munchi key gemini   (" + ", ".join(KEYS) + ")")
+    for name, label, hidden in KEYS[what]:
+        while True:
+            typed = (getpass(f"{label} (it stays hidden while you paste): ") if hidden else input(f"{label}: ")).strip()
+            if not typed:
+                print("Nothing was changed.")
+                return
+            problem = key_problem(name, typed)
+            if not problem:
+                break
+            print(problem)
+        config.save_value(name, typed)
+    print("Saved. It works, and it stays on this laptop.")
 
 
 def check(settings) -> None:

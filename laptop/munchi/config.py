@@ -113,6 +113,19 @@ def load() -> Settings:
     return Settings(values, contacts)
 
 
+def save_value(key: str, value: str) -> None:
+    """Changes one line of the private settings file and leaves the rest alone."""
+    if "\n" in value or "\r" in value:
+        raise ValueError("A setting must be a single line.")
+    lines, line = settings_path().read_text().splitlines(), f"{key}={value}"
+    spots = [i for i, old in enumerate(lines) if re.match(rf"\s*{key}\s*=", old)]
+    if spots:
+        lines[spots[0]] = line
+    else:
+        lines.append(line)
+    _write_private(settings_path(), ("\n".join(lines) + "\n").encode())
+
+
 def save_contact(contact: Contact) -> None:
     rows = json.loads(contacts_path().read_text() or "[]")
     rows = [r for r in rows if r.get("name", "").lower() != contact.name.lower()]
