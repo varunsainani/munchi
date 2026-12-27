@@ -10,6 +10,9 @@ import kotlin.math.sqrt
 /** Streams the microphone as 16 kHz mono sound in 100 ms pieces. */
 class Mic(private val onPiece: (ByteArray) -> Unit, private val onLevel: (Float) -> Unit, private val onLost: () -> Unit) {
     @Volatile private var running = false
+
+    /** While the phone itself talks, it must not listen to its own voice. */
+    @Volatile var deaf = false
     private var worker: Thread? = null
 
     @SuppressLint("MissingPermission") // the button asks for it first
@@ -39,6 +42,7 @@ class Mic(private val onPiece: (ByteArray) -> Unit, private val onLevel: (Float)
                         if (running) onLost()
                         break
                     }
+                    if (deaf) piece.fill(0)
                     onLevel(loudness(piece, got))
                     if (running) onPiece(piece.copyOf(got))
                 }

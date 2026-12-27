@@ -134,3 +134,10 @@ async def test_only_the_user_ends_it(app):
     await app.on_message({"t": "rest"})
     await until(lambda: not app.live.running)
     assert not app.staying and not app.listening
+
+
+@pytest.mark.parametrize("words,calls", [("Stop listening.", []), ("that's all for now", []), ("okay Munchi you can take a break", [("1", "rest", {})])])
+async def test_words_can_end_it_too(app, words, calls):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_request(words, calls)
+    assert not app.staying and app.events[-1] == {"t": "state", "s": "idle"}

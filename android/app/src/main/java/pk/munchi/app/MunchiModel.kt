@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,7 +59,11 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private var focus by mutableIntStateOf(0)
 
     /** The job shown large: an open question first, then the newest one. */
-    private val shown: Task? get() = jobs.values.firstOrNull { it.mood == Mood.Asking } ?: if (own == Mood.Idle) jobs[focus] else null
+    private val shown: Task? get() = jobs.values.firstOrNull { it.mood == Mood.Asking } ?: when {
+        own == Mood.Idle -> jobs[focus]
+        own == Mood.Listening && ownWords.isEmpty() -> jobs[focus]?.takeIf { it.ended } // a result, until you speak again
+        else -> null
+    }
 
     val mood get() = shown?.mood ?: own
     val words get() = shown?.words ?: ownWords
@@ -88,7 +93,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private var voice: TextToSpeech? = null
     private var voiceReady = false
     private val mic = Mic(
-        onPiece = { if (!link.sendAudio(it)) viewModelScope.launch { dropCommand("The connection is too slow. Try once more.") } },
+        onPiece = { link.sendAudio(it) }, // while the laptop is away the sound is simply lost, and listening goes on
         onLevel = { level = it },
         onLost = { viewModelScope.launch { dropCommand("The microphone stopped. Is another app using it?") } },
     )
@@ -99,6 +104,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
             link.state.collect {
                 linkState = it
                 if (it != LinkState.Ready && (working || own != Mood.Idle)) lostLaptop()
+                if (it == LinkState.Ready && micOn) link.send(command("listen").put("mode", "stay")) // go on where we were
             }
         }
         viewModelScope.launch { link.via.collect { via = it } }
@@ -107,6 +113,12 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
             voiceReady = status == TextToSpeech.SUCCESS
             if (voiceReady) voice?.language = Locale.US
         }
+        voice?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) { mic.deaf = true }
+            override fun onDone(id: String?) { mic.deaf = false }
+            override fun onStop(id: String?, interrupted: Boolean) { mic.deaf = false }
+            @Deprecated("Deprecated in Java") override fun onError(id: String?) { mic.deaf = false }
+        })
     }
 
     // Pairing
@@ -140,8 +152,8 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
 
     // The one big button
 
-    /** Always the microphone, even while the laptop is still busy with something else. */
-    fun tap() = if (micOn) finish() else listen()
+    /** One tap starts listening, and it goes on through every task until the next tap. */
+    fun tap() = if (micOn) stopListening() else listen()
 
     fun stopWork() {
         link.send(JSONObject().put("t", "stop"))
@@ -157,9 +169,9 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
             return
         }
         voice?.stop()
-        if (!link.send(command("listen"))) return
+        if (!link.send(command("listen").put("mode", "stay"))) return
         if (!mic.start()) {
-            link.send(JSONObject().put("t", "stop"))
+            link.send(JSONObject().put("t", "rest"))
             show(Mood.Failed, "I can't reach the microphone. Is another app using it?")
             return
         }
@@ -176,16 +188,10 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         own = Mood.Listening
     }
 
-    private fun finish() {
+    fun stopListening() {
         stopMic()
-        link.send(JSONObject().put("t", "done"))
+        link.send(JSONObject().put("t", "rest"))
         buzz(1)
-        if (own == Mood.Listening) own = Mood.Thinking
-    }
-
-    fun cancel() {
-        stopMic()
-        link.send(JSONObject().put("t", "stop"))
         rest()
     }
 
@@ -196,7 +202,6 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
 
     fun pick(option: Int) {
         val asked = question ?: return
-        stopMic()
         link.send(JSONObject().put("t", "pick").put("id", asked.id).put("n", option))
         buzz(1)
     }
@@ -207,6 +212,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private fun stopMic() {
         unheard?.cancel()
         mic.stop()
+        mic.deaf = false
         micOn = false
         level = 0f
         ListeningService.stop(app)
@@ -215,14 +221,17 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private fun dropCommand(why: String) {
         if (!micOn) return
         stopMic()
-        link.send(JSONObject().put("t", "stop"))
+        link.send(JSONObject().put("t", "rest"))
         show(Mood.Failed, why)
     }
 
     private fun lostLaptop() {
-        val busy = working || own == Mood.Listening || own == Mood.Thinking
-        stopMic()
+        val busy = working || own == Mood.Thinking
         jobs.clear()
+        if (micOn) {
+            ownWords = ""; ownNote = "Looking for your laptop. I'll go on when it's back"
+            return
+        }
         if (busy) show(Mood.Failed, "I lost the laptop. Check there before you try again.")
     }
 
@@ -252,7 +261,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
             "history" -> fill(m.optJSONArray("items"))
             "state" -> if (m.has("j")) begun(m) else ownState(m.getString("s"))
             "partial", "heard" -> { ownWords = m.getString("text"); ownNote = "" }
-            "missed" -> { if (micOn) stopMic(); show(Mood.Failed, m.getString("text")); buzz(3) }
+            "missed" -> if (micOn) ownNote = m.getString("text") else { show(Mood.Failed, m.getString("text")); buzz(3) }
             "note" -> if (m.has("j")) change(m) { it.copy(note = m.getString("text")) } else ownNote = m.getString("text")
             "step" -> change(m) { job ->
                 val step = Step(m.getInt("n"), m.getString("text"), m.getString("state"))
@@ -279,7 +288,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
                 change(m) { it.copy(mood = if (ok) Mood.Done else Mood.Failed, words = text, note = "", question = null, ended = true) }
                 forgetLater(m.optInt("j"))
                 buzz(if (ok) 1 else 3)
-                if (!micOn) say(text) // never talk over the user
+                if (ownWords.isEmpty()) say(text) // never talk over the user
                 link.send(JSONObject().put("t", "history"))
             }
             "alarm" -> { show(Mood.Alarm, m.getString("text"), 15_000); buzz(6); say(m.getString("text")) }
@@ -316,7 +325,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         if (name == "listening") unheard?.cancel()
         else if (micOn) stopMic() // the laptop noticed that you finished
         when (name) {
-            "listening" -> own = Mood.Listening
+            "listening" -> { own = Mood.Listening; ownNote = "" }
             "thinking" -> { resting?.cancel(); own = Mood.Thinking }
             "idle" -> if (own == Mood.Listening || own == Mood.Thinking) rest()
         }

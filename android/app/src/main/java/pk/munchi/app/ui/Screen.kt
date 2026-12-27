@@ -119,6 +119,8 @@ private fun rememberMicGate(onReady: () -> Unit): () -> Unit {
 @Composable
 private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
     val tap = rememberMicGate { model.tap() }
+    val view = LocalView.current
+    LaunchedEffect(model.micOn) { view.keepScreenOn = model.micOn }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp)) {
         val band = min(maxWidth * 0.8f, maxHeight * 0.4f)
         Column(Modifier.fillMaxSize().padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -132,8 +134,7 @@ private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
             model.others.forEach { Strip(it) }
             Row(Modifier.fillMaxWidth().padding(bottom = 26.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 when {
-                    model.micOn -> Quiet("Cancel", dye) { model.cancel() }
-                    model.working -> Quiet("Stop", dye) { model.stopWork() }
+                    model.working -> Quiet("Stop task", dye) { model.stopWork() }
                     else -> Quiet("Today", dye) { open(Page.Today) }
                 }
                 Quiet("Settings", dye) { open(Page.Settings) }
@@ -143,7 +144,7 @@ private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
 }
 
 private fun buttonLabel(model: MunchiModel) = when {
-    model.micOn -> "I'm done speaking"
+    model.micOn -> "Stop listening"
     else -> "Speak"
 }
 
@@ -194,7 +195,7 @@ private fun Below(model: MunchiModel, dye: Dye) {
                         else -> "On it"
                     }
                     Text(model.words.ifEmpty { waiting }, style = Type.loud, color = dye.words, textAlign = TextAlign.Center)
-                    if (mood == Mood.Listening) Text("Tap again when you're done", style = Type.body, color = dye.words)
+                    if (model.micOn) Text(if (mood == Mood.Listening) "Just talk. Tap when you want me to stop" else "I'm still listening", style = Type.body, color = dye.words, textAlign = TextAlign.Center)
                     if (model.note.isNotEmpty()) Text(model.note, style = Type.body, color = dye.words, textAlign = TextAlign.Center)
                     if (model.card != null) CardSlip(model) else if (model.table != null) TableSlip(model)
                     if (model.steps.isNotEmpty() && model.card == null && model.table == null) Knots(model, dye)
@@ -231,7 +232,7 @@ private fun Asking(model: MunchiModel, dye: Dye) {
             Text(option, style = Type.firm, color = Cotton, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
-    Text(model.note.ifEmpty { "Tap one, or tap the mic and say it" }, style = Type.body, color = dye.words, textAlign = TextAlign.Center)
+    Text(model.note.ifEmpty { if (model.micOn) "Tap one, or just say it" else "Tap one, or tap the mic and say it" }, style = Type.body, color = dye.words, textAlign = TextAlign.Center)
 }
 
 /** A job that goes on while another one is shown large. */

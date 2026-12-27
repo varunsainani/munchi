@@ -43,6 +43,11 @@ CHOOSE = {
     "parameters": {"type": "object", "properties": {"option": {"type": "string", "description": "the option the user means, word for word from the list"}}, "required": ["option"]},
 }
 
+REST = {
+    "name": "rest", "description": "Stop listening, only when the user tells Munchi itself to: stop listening, go to sleep, that's all for now, bye Munchi. Not for stopping a task or music.",
+    "parameters": {"type": "object", "properties": {}},
+}
+
 Call = tuple[str, str, dict]  # id, name, arguments
 
 
@@ -151,7 +156,7 @@ class LiveEar:
         return {
             "model": f"models/{self.settings.get('LIVE_MODEL', MODEL)}", "generationConfig": {"responseModalities": ["AUDIO"]},
             "systemInstruction": {"parts": [{"text": RULES + LISTENING + self.situation()}]},
-            "tools": [{"functionDeclarations": [*functions, {**CHOOSE, "behavior": "NON_BLOCKING"}]}],
+            "tools": [{"functionDeclarations": [*functions, *({**extra, "behavior": "NON_BLOCKING"} for extra in (CHOOSE, REST))]}],
             "inputAudioTranscription": {}, "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": {"handle": self._handle} if self._handle else {},
             "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 550}, "activityHandling": "NO_INTERRUPTION"},

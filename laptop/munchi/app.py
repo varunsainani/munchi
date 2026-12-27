@@ -36,6 +36,7 @@ LONGEST_COMMAND = 30
 QUIET_SECONDS = 3.0
 MOUSE_NUDGE = 80
 HUSHED = 8
+REST_WORDS = re.compile(r"(?:munchi )?(?:stop listening|go to sleep|that'?s all(?: for now)?|you can (?:rest|sleep)|good ?bye(?: munchi)?|bye(?: bye)?(?: munchi)?)(?: munchi)?", re.I)
 ALARM_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 
 OFTEN_NEEDED = sorted({urlsplit(url).netloc for url in FINDS.values()} | {"api.groq.com", "generativelanguage.googleapis.com", "www.google.com", "i.ytimg.com"})
@@ -185,7 +186,9 @@ class Munchi:
         await asyncio.sleep(0)  # it has taken its recording now
         self.ear.start()  # so the next sentence can already come in
         heard = await reading
-        if len(heard.text.split()) > 1 or tidy(heard.text).lower() in STOP_WORDS or self.runner.asking:
+        if REST_WORDS.fullmatch(tidy(heard.text)):
+            await self.on_request(heard.text, [])
+        elif len(heard.text.split()) > 1 or tidy(heard.text).lower() in STOP_WORDS or self.runner.asking:
             log.info("heard: %s", heard.text)
             self.emit({"t": "partial", "text": heard.text})
             self.runner.begin(heard.text, heard.audio)
@@ -200,8 +203,13 @@ class Munchi:
     async def on_request(self, words: str, calls: list[tuple[str, str, dict]]) -> None:
         """What the live voice service understood: the words of one sentence and the actions for it."""
         log.info("heard: %s -> %s", words, ", ".join(name for _, name, _ in calls))
+        self.emit({"t": "partial", "text": ""})  # from here on the job itself shows the words
         await self._unhush()  # before the command runs, because it may be about the volume
         said = tidy(words).lower()
+        if REST_WORDS.fullmatch(said) or [name for _, name, _ in calls] == ["rest"]:
+            self._stop_listening()
+            self.emit({"t": "state", "s": "idle"})
+            return
         if said in STOP_WORDS or said in TRY_AGAIN:
             self.runner.begin(words)
             return
