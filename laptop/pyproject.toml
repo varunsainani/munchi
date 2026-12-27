@@ -1,0 +1,37 @@
+[project]
+name = "munchi"
+version = "0.1.0"
+description = "Speak into your phone or band, and your Linux laptop does the task"
+requires-python = ">=3.11"
+dependencies = [
+  "cryptography>=43",
+  "httpx>=0.27",
+  "numpy>=1.26",
+  "playwright>=1.48",
+  "python-xlib>=0.33",
+  "qrcode>=7.4",
+  "rapidfuzz>=3.9",
+  "sherpa-onnx>=1.12",
+  "websockets>=14",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+munchi = "munchi.__main__:main"
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["munchi*"]
+
+[tool.setuptools.package-data]
+munchi = ["fonts/*.ttf"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

@@ -1,0 +1,131 @@
+"""Where Munchi keeps its settings, keys and data. Nothing here lives in the repo."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CONFIG_DIR = Path(os.environ.get("MUNCHI_CONFIG", Path.home() / ".config/munchi"))
+DATA_DIR = Path(os.environ.get("MUNCHI_DATA", Path.home() / ".local/share/munchi"))
+MODELS_DIR = Path(os.environ.get("MUNCHI_MODELS", Path.home() / ".local/share/munchi/models"))
+
+LOCAL_PORT = int(os.environ.get("MUNCHI_PORT", "8737"))
+
+SETTINGS_TEMPLATE = """\
+# Munchi settings. Keep this file private. It is never uploaded.
+
+# Brain: free key from https://aistudio.google.com/apikey
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+# Backup brain: free key from https://console.groq.com/keys
+GROQ_API_KEY=
+GROQ_MODEL=openai/gpt-oss-120b
+
+# Relay address after deploying it, for example wss://munchi.yourname.workers.dev
+RELAY_URL=
+
+# WhatsApp test number from Meta
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_ID=
+
+# Email: a Gmail address and a 16 letter app password
+GMAIL_ADDRESS=
+GMAIL_APP_PASSWORD=
+
+# The name used in messages, for example "Varun: hi"
+OWNER_NAME=
+"""
+
+
+def _private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+def parse_env(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.match(r"\s*([A-Z_]+)\s*=\s*(.*?)\s*$", line)
+        if match:
+            values[match[1]] = match[2].strip("\"'")
+    return values
+
+
+@dataclass
+class Contact:
+    name: str
+    whatsapp: str = ""
+    email: str = ""
+    also: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Settings:
+    values: dict[str, str]
+    contacts: list[Contact]
+
+    def get(self, key: str, default: str = "") -> str:
+        return os.environ.get(key) or self.values.get(key) or default
+
+    def has(self, *keys: str) -> bool:
+        return all(self.get(key) for key in keys)
+
+
+def settings_path() -> Path:
+    return CONFIG_DIR / "munchi.env"
+
+
+def contacts_path() -> Path:
+    return CONFIG_DIR / "contacts.json"
+
+
+def load() -> Settings:
+    _private_dir(CONFIG_DIR)
+    _private_dir(DATA_DIR)
+    if not settings_path().exists():
+        _write_private(settings_path(), SETTINGS_TEMPLATE.encode())
+    if not contacts_path().exists():
+        _write_private(contacts_path(), b"[]\n")
+    values = parse_env(settings_path().read_text())
+    contacts = [
+        Contact(
+            name=str(row["name"]),
+            whatsapp=re.sub(r"\D", "", str(row.get("whatsapp", ""))),
+            email=str(row.get("email", "")).strip(),
+            also=[str(a) for a in row.get("also", [])],
+        )
+        for row in json.loads(contacts_path().read_text() or "[]")
+        if row.get("name")
+    ]
+    return Settings(values, contacts)
+
+
+def save_contact(contact: Contact) -> None:
+    rows = json.loads(contacts_path().read_text() or "[]")
+    rows = [r for r in rows if r.get("name", "").lower() != contact.name.lower()]
+    rows.append(
+        {"name": contact.name, "whatsapp": contact.whatsapp, "email": contact.email, "also": contact.also}
+    )
+    _write_private(contacts_path(), (json.dumps(rows, indent=2, ensure_ascii=False) + "\n").encode())
+
+
+def pairing_key(renew: bool = False) -> bytes:
+    """The secret shared with the phone. A new one unpairs every old phone."""
+    path = _private_dir(CONFIG_DIR) / "pair.key"
+    if renew or not path.exists():
+        _write_private(path, secrets.token_bytes(32))
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise ValueError(f"{path} is damaged. Delete it and pair the phone again.")
+    return key

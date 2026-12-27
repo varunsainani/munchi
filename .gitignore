@@ -1,0 +1,36 @@
+# Secrets and personal data never enter this repo
+.env
+*.env
+!.env.example
+contacts.json
+voiceprint*
+*.wav
+*.pcm
+*.db
+secrets/
+*.jks
+*.keystore
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Models are downloaded by setup
+models/
+
+# Node and relay
+node_modules/
+.wrangler/
+.dev.vars
+
+# Android
+.gradle/
+build/
+local.properties
+.kotlin/
+.cxx/
+captures/
+*.apk
+.idea/
