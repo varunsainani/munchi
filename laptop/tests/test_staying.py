@@ -1,0 +1,136 @@
+"""Listening until the user ends it: several requests, questions and results in one go."""
+
+import asyncio
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from test_live import tone, until
+from test_runner import last, munchi  # noqa: F401
+
+from munchi.app import Munchi
+from munchi.hear import Heard
+
+
+class Live:
+    wanted = True
+
+    def __init__(self):
+        self.running, self.replies, self.sound = False, [], []
+
+    def start(self):
+        self.running = True
+
+    async def stop(self):
+        self.running = False
+
+    def feed(self, pcm):
+        self.sound.append(pcm)
+
+    async def reply(self, number, name, result):
+        self.replies.append((number, name, result))
+
+
+class Ear:
+    """Hears whatever the test puts in `says`."""
+
+    def __init__(self):
+        self.says, self.pieces = [], 0
+
+    def start(self):
+        self.pieces = 0
+
+    def cancel(self):
+        self.pieces = 0
+
+    def feed(self, pcm):
+        self.pieces += 1
+
+    async def finish(self):
+        await asyncio.sleep(0.01)
+        return Heard(self.says.pop(0) if self.says else "", np.zeros(1))
+
+
+@pytest.fixture
+def app(munchi):  # noqa: F811
+    made = Munchi.__new__(Munchi)
+    made.settings, made.runner, made.ear, made.live = munchi.settings, munchi, Ear(), Live()
+    made.listening = made.staying = False
+    made._jobs, made._sound, made._loud = set(), asyncio.Lock(), None
+    made.link, made.show = SimpleNamespace(connected=True, via="USB"), lambda event: None
+    made.emit = munchi.emit
+    made.events = munchi.events
+    made._hush = made._unhush = lambda: asyncio.sleep(0)
+    return made
+
+
+async def test_several_requests_without_a_new_tap(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    for n, sum_ in enumerate(("2 + 2", "3 * 3", "10 - 1")):
+        await app.on_request(f"what is {sum_}", [(str(n), "calculate", {"expression": sum_})])
+    await until(lambda: len(app.live.replies) == 3)
+    results = [e["text"] for e in app.events if e["t"] == "result"]
+    assert results == ["2 + 2 = 4", "3 × 3 = 9", "10 - 1 = 9"] and app.staying and app.live.running
+    assert app.live.replies[0] == ("0", "calculate", {"result": "2 + 2 = 4"})
+
+
+async def test_a_question_is_answered_by_the_next_words(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    app.runner.settings.contacts  # two people share a first name in the test contacts
+    await app.on_request("note something for Zohaib", [("1", "send_whatsapp", {"to": "Zohaib", "message": "hi"})])
+    await until(lambda: app.runner.asking)
+    await until(lambda: app.live.replies)
+    assert app.live.replies[0][2]["options"] == ["Zohaib Khan", "Zohaib Ahmed"]
+    job = next(iter(app.runner.jobs.values()))
+    await app.on_request("the second one", [("2", "choose", {"option": "Zohaib Ahmed"})])
+    await until(lambda: not app.runner.asking)
+    job.task.cancel()
+
+
+async def test_the_same_action_twice_in_one_sentence_runs_once(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_request("note milk", [("1", "note", {"words": "milk"}), ("2", "note", {"words": "milk"})])
+    await until(lambda: last(app, "result"))
+    assert len(app.runner.store.notes()) == 1
+
+
+async def test_a_wrong_call_is_told_to_the_service_and_does_nothing(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_request("fly to the moon", [("1", "fly", {"to": "moon"})])
+    assert "error" in app.live.replies[0][2] and not app.runner.jobs
+
+
+async def test_it_still_never_deletes(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_request("delete all my photos", [("1", "operate", {"goal": "delete all photos"})])
+    await until(lambda: last(app, "result"))
+    assert not last(app, "result")["ok"] and "I don't delete" in last(app, "result")["text"]
+
+
+async def test_only_the_near_voice_is_sent_on(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    for piece in [*tone(0.0005, 15), *tone(0.03, 5), *tone(0.0005, 15)]:
+        await app.on_audio(piece)
+    loud = [bool(np.frombuffer(p, "<i2").any()) for p in app.live.sound]
+    assert not any(loud[:10]) and any(loud) and not any(loud[-5:])
+
+
+async def test_the_backup_hears_one_sentence_after_the_other(app):
+    app.live.wanted = False
+    app.ear.says = ["what is 6 times 7", "what is 9 plus 9"]
+    await app.on_message({"t": "listen", "mode": "stay"})
+    for _ in range(2):
+        for piece in [*tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 10)]:
+            await app.on_audio(piece)
+        await asyncio.sleep(0.05)
+    await until(lambda: len([e for e in app.events if e["t"] == "result"]) == 2)
+    assert [e["text"] for e in app.events if e["t"] == "result"] == ["6 × 7 = 42", "9 + 9 = 18"] and app.staying
+
+
+async def test_only_the_user_ends_it(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_message({"t": "stop"})
+    assert app.staying, "stop is for the task, not for the listening"
+    await app.on_message({"t": "rest"})
+    await until(lambda: not app.live.running)
+    assert not app.staying and not app.listening

@@ -194,6 +194,10 @@ class Job:
     left: list[str] = field(default_factory=list)  # how the actions still to come use the laptop
     now: str = ""
     by_brain: bool = False
+    given: list | None = None  # the actions, if the listening ear has already chosen them
+    result: str = ""
+    ok: bool = False
+    on_question: Callable[[str, list[str]], None] | None = None
     why_stopped: str = "Stopped"
 
     @property
@@ -244,13 +248,35 @@ class Runner:
             words = "pause the music"  # nothing is being done, so "stop" can only mean the music
         if self._question and self._answers_question(words):
             return None
+        job = self._new_job(words)
+        if job:
+            job.task = asyncio.create_task(self._work(job, audio))
+        return job.task if job else None
+
+    def begin_calls(self, words: str, calls: list[tuple[str, dict]], on_question=None) -> Job | None:
+        """Starts a command whose actions are already known."""
+        job = self._new_job(words)
+        if job:
+            job.given, job.on_question = calls, on_question
+            job.task = asyncio.create_task(self._work(job, None))
+        return job
+
+    def _new_job(self, words: str) -> Job | None:
         if len(self.jobs) >= MOST_JOBS:
             self.emit({"t": "note", "text": "That's a lot at once. Let me finish one first"})
             return None
         job = Job(next(self._job_ids), words)
         self.jobs[job.id] = job
-        job.task = asyncio.create_task(self._work(job, audio))
-        return job.task
+        return job
+
+    def choose(self, said: str) -> bool:
+        """An answer to the open question, by voice."""
+        if not self._question:
+            return False
+        picked = which_option(said, self._question[1])
+        if picked is not None:
+            self.answer(self._question[0], picked)
+        return picked is not None
 
     @staticmethod
     def _something_plays() -> bool:
@@ -277,6 +303,8 @@ class Runner:
             job.asking = True
             await self._tell_others()
             self.emit({"t": "ask", "id": number, "q": question, "options": options, "j": job.id})
+            if job.on_question:
+                job.on_question(question, options)
             try:
                 return await asyncio.wait_for(answer, ASK_SECONDS)
             except asyncio.TimeoutError:
@@ -328,6 +356,11 @@ class Runner:
             if not again:
                 raise Failed("There's nothing to try again.")
             return again[1]
+        if job.given is not None:
+            if why := not_ours(job.words):
+                raise Failed(why)
+            job.by_brain = True
+            return self._checked(job.given, job.words)
         found = self._read(job.words)
         if not found and (why := not_ours(job.words)):
             raise Failed(why)
@@ -348,7 +381,10 @@ class Runner:
 
     async def _ask_brain(self, job: Job, audio=None) -> list[tuple[str, dict]]:
         calls = await self.brain.think(job.words, audio, self.recent.for_brain(job.words))
-        return [(name, {**args, "to": self._not_guessed(str(args["to"]), job.words)} if args.get("to") else args) for name, args in calls]
+        return self._checked(calls, job.words)
+
+    def _checked(self, calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
+        return [(name, {**args, "to": self._not_guessed(str(args["to"]), words)} if args.get("to") else args) for name, args in calls]
 
     @staticmethod
     def _maybe_more(words: str, last: str) -> bool:
@@ -424,6 +460,7 @@ class Runner:
             self.store.remember(words, name, args, False, result)
             if calls:
                 self._last_failed = (words, calls)
+        job.ok, job.result = ok, result
         self.recent.said(words, result, ok)
         self.jobs.pop(job.id, None)
         await self._tell_others()

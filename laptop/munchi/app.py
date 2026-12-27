@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import numpy as np
 
 from . import __version__
+from .actions.core import Failed, check_args
 from .actions.pages import keep_addresses_ready
 from .actions.system import SINK, players, volume_now
 from .actions.web import FINDS
@@ -22,9 +23,11 @@ from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop, launch, run
 from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
 from .link import Link
+from .live import Gate, LiveEar
 from .online_ears import OnlineEars
 from .profiles import profiles
-from .runner import Runner
+from .rules import tidy
+from .runner import STOP_WORDS, TRY_AGAIN, Runner
 from .store import Store
 
 log = logging.getLogger("munchi")
@@ -49,6 +52,9 @@ class Munchi:
         self.runner = Runner(settings, self.store, self.desktop, self.browser, self.emit, Brain(settings), lambda: self.link.via)
         self.ear: Ear | None = None
         self.listening = False
+        self.staying = False  # listening until the user ends it, not just for one command
+        self.live: LiveEar | None = None
+        self._gate = Gate()
         self._quiet = Quiet()
         self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
@@ -61,6 +67,7 @@ class Munchi:
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
+        self.live = LiveEar(self.settings, [*names, *ALWAYS_LISTEN_FOR], self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.recent.for_brain("it"))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
@@ -107,11 +114,14 @@ class Munchi:
             if kind in ("listen", "text"):
                 await self.link.send({"t": "missed", "text": "I'm just waking up. Try again in a moment."})
         elif kind == "listen":
-            self._listen()
+            self._stay() if message.get("mode") == "stay" else self._listen()
         elif kind == "done":
             self._finish()
+        elif kind == "rest":
+            self._stop_listening()
+            self.emit({"t": "state", "s": "idle"})
         elif kind == "stop":
-            if self.listening:
+            if self.listening and not self.staying:
                 self._stop_listening()
                 self.emit({"t": "state", "s": "idle"})
             else:
@@ -126,6 +136,8 @@ class Munchi:
     async def on_audio(self, pcm: bytes) -> None:
         if not self.listening or not self.ear:
             return
+        if self.staying:
+            return self._hear_on(pcm)
         self.ear.feed(pcm)
         self._quiet.add(to_float(pcm))
         if self.ear.heard_seconds() > LONGEST_COMMAND or self._quiet.seconds > QUIET_SECONDS:
@@ -144,8 +156,83 @@ class Munchi:
         self.ear.start()
         self.emit({"t": "state", "s": "listening"})
 
+    # Listening until the user ends it
+
+    def _stay(self) -> None:
+        self.listening = self.staying = True
+        self._gate, self._near = Gate(), False
+        self.ear.start()
+        if self.live.wanted:
+            self.live.start()
+        self.emit({"t": "state", "s": "listening"})
+
+    def _hear_on(self, pcm: bytes) -> None:
+        pieces = self._gate.take(pcm)
+        if self._gate.open != self._near:
+            self._near = self._gate.open
+            self._background(self._hush() if self._near else self._unhush())
+            if not self._near and not self.live.running:
+                self._background(self._one_sentence())
+        for piece in pieces:
+            if self.live.running:
+                self.live.feed(piece)
+            elif self._gate.open:
+                self.ear.feed(piece)
+
+    async def _one_sentence(self) -> None:
+        """Without the live voice service, each sentence is understood on its own, as with a single tap."""
+        reading = asyncio.ensure_future(self.ear.finish())
+        await asyncio.sleep(0)  # it has taken its recording now
+        self.ear.start()  # so the next sentence can already come in
+        heard = await reading
+        if len(heard.text.split()) > 1 or tidy(heard.text).lower() in STOP_WORDS or self.runner.asking:
+            log.info("heard: %s", heard.text)
+            self.emit({"t": "partial", "text": heard.text})
+            self.runner.begin(heard.text, heard.audio)
+
+    def on_live_words(self, words: str) -> None:
+        self.emit({"t": "partial", "text": words})
+
+    def on_live_lost(self, why: str) -> None:
+        if self.staying:
+            self.emit({"t": "note", "text": "Listening another way now. It may be a little slower"})
+
+    async def on_request(self, words: str, calls: list[tuple[str, str, dict]]) -> None:
+        """What the live voice service understood: the words of one sentence and the actions for it."""
+        log.info("heard: %s -> %s", words, ", ".join(name for _, name, _ in calls))
+        await self._unhush()  # before the command runs, because it may be about the volume
+        said = tidy(words).lower()
+        if said in STOP_WORDS or said in TRY_AGAIN:
+            self.runner.begin(words)
+            return
+        if self.runner.asking and (self.runner.choose(words) or any(name == "choose" and self.runner.choose(str(args.get("option", ""))) for _, name, args in calls)):
+            return
+        good = []
+        for number, name, args in calls:
+            try:
+                if name != "choose" and (name, args) not in [(n, a) for _, n, a in good]:
+                    good.append((number, name, check_args(name, args)))
+            except Failed as error:
+                await self.live.reply(number, name, {"error": str(error)})
+        if not good:
+            return
+        first = good[0]
+        job = self.runner.begin_calls(
+            words, [(name, args) for _, name, args in good],
+            lambda question, options: self._background(self.live.reply(first[0], first[1], {"question": question, "options": options})))
+        if job:
+            self._background(self._report(job, good))
+
+    async def _report(self, job, calls: list[tuple[str, str, dict]]) -> None:
+        await asyncio.wait([job.task])
+        for number, name, _ in calls:
+            await self.live.reply(number, name, {"result" if job.ok else "error": job.result or "stopped"})
+
     def _stop_listening(self) -> None:
         self.listening = False
+        if self.staying:
+            self.staying = False
+            self._background(self.live.stop())
         self.ear.cancel()
         self._background(self._unhush())
 
