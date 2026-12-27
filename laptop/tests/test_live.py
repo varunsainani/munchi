@@ -157,3 +157,40 @@ def test_a_song_in_the_room_becomes_the_background_and_a_voice_stands_out():
     song = [gate.take(p) for p in tone(0.012, 60)]
     assert not any(loud(song[-1])), "after a few seconds the song no longer counts as speech"
     assert loud(gate.take(tone(0.04)[0]))[-1]
+
+
+async def test_the_beginning_and_end_of_a_sentence_are_told(live):
+    await until(lambda: live.ready)
+    live.begin()
+    for piece in tone(0.03, 4):
+        live.feed(piece)
+    live.end()
+    await until(lambda: any("activityEnd" in m for m in live.service.of("realtimeInput")))
+    kinds = [next(iter(m)) for m in live.service.of("realtimeInput")]
+    assert kinds[0] == "activityStart" and kinds[-1] == "activityEnd" and set(kinds[1:-1]) == {"audio"}
+
+
+async def test_a_quick_second_sentence_waits_for_the_first_answer(live):
+    """The service drops a sentence that begins before it has answered the last one."""
+    await until(lambda: live.ready)
+    for _ in range(2):
+        live.begin()
+        live.feed(tone(0.03)[0])
+        live.end()
+    kinds = lambda: [next(iter(m)) for m in live.service.of("realtimeInput")]  # noqa: E731
+    await until(lambda: "activityEnd" in kinds())
+    await asyncio.sleep(0.15)
+    assert kinds().count("activityStart") == 1
+    await live.service.say({"serverContent": {"inputTranscription": {"text": "Open YouTube"}, "turnComplete": True}})
+    await until(lambda: kinds().count("activityEnd") == 2)
+
+
+async def test_no_answer_does_not_block_forever(live, monkeypatch):
+    from munchi import live as module
+
+    monkeypatch.setattr(module, "ANSWER_SECONDS", 0.2)
+    await until(lambda: live.ready)
+    for _ in range(2):
+        live.begin()
+        live.end()
+    await until(lambda: [next(iter(m)) for m in live.service.of("realtimeInput")].count("activityEnd") == 2)

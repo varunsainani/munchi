@@ -24,6 +24,12 @@ class Live:
     async def stop(self):
         self.running = False
 
+    def begin(self):
+        self.sound.append("begin")
+
+    def end(self):
+        self.sound.append("end")
+
     def feed(self, pcm):
         self.sound.append(pcm)
 
@@ -35,10 +41,13 @@ class Ear:
     """Hears whatever the test puts in `says`."""
 
     def __init__(self):
-        self.says, self.pieces = [], 0
+        self.says, self.reads, self.pieces = [], [], 0
 
-    def start(self):
+    def start(self, live_words=True):
         self.pieces = 0
+
+    async def so_far(self):
+        return self.reads.pop(0) if self.reads else "open the calculator"
 
     def cancel(self):
         self.pieces = 0
@@ -56,6 +65,7 @@ def app(munchi):  # noqa: F811
     made = Munchi.__new__(Munchi)
     made.settings, made.runner, made.ear, made.live = munchi.settings, munchi, Ear(), Live()
     made.listening = made.staying = False
+    made._turns = None
     made._jobs, made._sound, made._loud = set(), asyncio.Lock(), None
     made.link, made.show = SimpleNamespace(connected=True, via="USB"), lambda event: None
     made.emit = munchi.emit
@@ -107,12 +117,46 @@ async def test_it_still_never_deletes(app):
     assert not last(app, "result")["ok"] and "I don't delete" in last(app, "result")["text"]
 
 
+async def speak(app, *pieces):
+    for piece in pieces:
+        await app.on_audio(piece)
+        await asyncio.sleep(0)
+
+
+def sentences(app):
+    """How many pieces of sound each sentence had."""
+    text = "".join("[" if p == "begin" else "]" if p == "end" else "." for p in app.live.sound)
+    return [len(part.strip("[")) for part in text.split("]")[:-1]]
+
+
 async def test_only_the_near_voice_is_sent_on(app):
     await app.on_message({"t": "listen", "mode": "stay"})
-    for piece in [*tone(0.0005, 15), *tone(0.03, 5), *tone(0.0005, 15)]:
-        await app.on_audio(piece)
-    loud = [bool(np.frombuffer(p, "<i2").any()) for p in app.live.sound]
-    assert not any(loud[:10]) and any(loud) and not any(loud[-5:])
+    await speak(app, *tone(0.0005, 15))
+    assert not app.live.sound
+    await speak(app, *tone(0.03, 5), *tone(0.0005, 15))
+    assert app.live.sound[0] == "begin" and app.live.sound[-1] == "end" and sentences(app) == [3 + 5 + 6]
+
+
+async def test_a_pause_to_think_does_not_cut_the_sentence(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    app.ear.reads = ["close the", "close the Wikipedia tab"]
+    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 18), *tone(0.03, 8), *tone(0.0005, 10))
+    assert len(sentences(app)) == 1, "1.8 seconds of silence inside, and still one sentence"
+
+
+async def test_a_finished_sentence_is_acted_on_quickly(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 5))
+    assert not sentences(app)
+    await speak(app, *tone(0.0005, 1))
+    assert len(sentences(app)) == 1, "0.6 seconds of silence are enough"
+
+
+async def test_an_unfinished_sentence_is_not_waited_for_forever(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    app.ear.reads = ["and then"]
+    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 27))
+    assert len(sentences(app)) == 1
 
 
 async def test_the_backup_hears_one_sentence_after_the_other(app):
@@ -120,8 +164,7 @@ async def test_the_backup_hears_one_sentence_after_the_other(app):
     app.ear.says = ["what is 6 times 7", "what is 9 plus 9"]
     await app.on_message({"t": "listen", "mode": "stay"})
     for _ in range(2):
-        for piece in [*tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 10)]:
-            await app.on_audio(piece)
+        await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 10))
         await asyncio.sleep(0.05)
     await until(lambda: len([e for e in app.events if e["t"] == "result"]) == 2)
     assert [e["text"] for e in app.events if e["t"] == "result"] == ["6 × 7 = 42", "9 + 9 = 18"] and app.staying
@@ -141,3 +184,11 @@ async def test_words_can_end_it_too(app, words, calls):
     await app.on_message({"t": "listen", "mode": "stay"})
     await app.on_request(words, calls)
     assert not app.staying and app.events[-1] == {"t": "state", "s": "idle"}
+
+
+@pytest.mark.parametrize("words,done", [("Wasta", False), ("Hmm.", False), ("", False), ("Pause.", True), ("Screenshot", True)])
+async def test_a_lone_unclear_word_does_nothing(app, words, done):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    await app.on_request(words, [("1", "answer", {"words": "hello"})])
+    await asyncio.sleep(0.05)
+    assert bool(last(app, "result")) is done

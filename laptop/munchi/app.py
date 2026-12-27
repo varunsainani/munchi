@@ -23,10 +23,10 @@ from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop, launch, run
 from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
 from .link import Link
-from .live import Gate, LiveEar
+from .live import LiveEar, Turns
 from .online_ears import OnlineEars
 from .profiles import profiles
-from .rules import tidy
+from .rules import only_a_scrap, tidy, unfinished
 from .runner import STOP_WORDS, TRY_AGAIN, Runner
 from .store import Store
 
@@ -55,7 +55,7 @@ class Munchi:
         self.listening = False
         self.staying = False  # listening until the user ends it, not just for one command
         self.live: LiveEar | None = None
-        self._gate = Gate()
+        self._turns: Turns | None = None
         self._quiet = Quiet()
         self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
@@ -137,7 +137,7 @@ class Munchi:
     async def on_audio(self, pcm: bytes) -> None:
         if not self.listening or not self.ear:
             return
-        if self.staying:
+        if self.staying and self._turns:
             return self._hear_on(pcm)
         self.ear.feed(pcm)
         self._quiet.add(to_float(pcm))
@@ -161,31 +161,37 @@ class Munchi:
 
     def _stay(self) -> None:
         self.listening = self.staying = True
-        self._gate, self._near = Gate(), False
-        self.ear.start()
+        self._turns = Turns(self._sentence_begins, self._sentence_goes_on, self._sentence_ends, self.ear.so_far, lambda words: not self.runner.asking and unfinished(words))
+        self.ear.cancel()
         if self.live.wanted:
             self.live.start()
         self.emit({"t": "state", "s": "listening"})
 
     def _hear_on(self, pcm: bytes) -> None:
-        pieces = self._gate.take(pcm)
-        if self._gate.open != self._near:
-            self._near = self._gate.open
-            self._background(self._hush() if self._near else self._unhush())
-            if not self._near and not self.live.running:
-                self._background(self._one_sentence())
-        for piece in pieces:
-            if self.live.running:
-                self.live.feed(piece)
-            elif self._gate.open:
-                self.ear.feed(piece)
+        self._turns.take(pcm)
+
+    def _sentence_begins(self) -> None:
+        self._background(self._hush())
+        self.ear.start(live_words=not self.live.running)
+        if self.live.running:
+            self.live.begin()
+
+    def _sentence_goes_on(self, pcm: bytes) -> None:
+        self.ear.feed(pcm)  # the laptop reads along, to know when the sentence is over
+        if self.live.running:
+            self.live.feed(pcm)
+
+    def _sentence_ends(self) -> None:
+        self._background(self._unhush())
+        if self.live.running:
+            self.live.end()
+            self.ear.cancel()
+        else:
+            self._background(self._one_sentence())
 
     async def _one_sentence(self) -> None:
         """Without the live voice service, each sentence is understood on its own, as with a single tap."""
-        reading = asyncio.ensure_future(self.ear.finish())
-        await asyncio.sleep(0)  # it has taken its recording now
-        self.ear.start()  # so the next sentence can already come in
-        heard = await reading
+        heard = await self.ear.finish()
         if REST_WORDS.fullmatch(tidy(heard.text)):
             await self.on_request(heard.text, [])
         elif len(heard.text.split()) > 1 or tidy(heard.text).lower() in STOP_WORDS or self.runner.asking:
@@ -215,6 +221,11 @@ class Munchi:
             return
         if self.runner.asking and (self.runner.choose(words) or any(name == "choose" and self.runner.choose(str(args.get("option", ""))) for _, name, args in calls)):
             return
+        if only_a_scrap(words):
+            log.info("only a scrap, so nothing is done")
+            for number, name, _ in calls:
+                await self.live.reply(number, name, {"error": "Not done. That was only a piece of a sentence. Wait for the rest."})
+            return
         good = []
         for number, name, args in calls:
             try:
@@ -239,7 +250,7 @@ class Munchi:
     def _stop_listening(self) -> None:
         self.listening = False
         if self.staying:
-            self.staying = False
+            self.staying, self._turns = False, None
             self._background(self.live.stop())
         self.ear.cancel()
         self._background(self._unhush())

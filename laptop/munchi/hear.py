@@ -88,12 +88,19 @@ class Ear:
 
     # One command: start, feed while the user speaks, then finish or cancel
 
-    def start(self) -> None:
+    def start(self, live_words: bool = True) -> None:
         self.cancel()
-        self._partials = asyncio.create_task(self._live_words()) if self.on_partial else None
+        self._partials = asyncio.create_task(self._live_words()) if self.on_partial and live_words else None
 
     def feed(self, pcm: bytes) -> None:
         self._raw.append(to_float(pcm))
+
+    async def so_far(self) -> str:
+        """The words up to now, read by the laptop itself. Good enough to tell whether the sentence is over."""
+        audio = np.concatenate(self._raw) if self._raw else np.empty(0, np.float32)
+        if not loud_enough(audio):
+            return ""
+        return await asyncio.get_running_loop().run_in_executor(self._read, self._transcribe, audio)
 
     def heard_seconds(self) -> float:
         return sum(map(len, self._raw)) / RATE

@@ -49,6 +49,36 @@ def mend(text: str) -> str:
     return text
 
 
+# A sentence that stops here is not over yet: the speaker is thinking.
+HANGS = re.compile(
+    r"(?:^|\b)(?:and|or|then|but|so|also|because|if|when|while|than|the|a|an|my|your|this|its|his|her|their|to|in|on|at|for|with|of|from|that|which|who|about|into|by|as|is|are|was|"
+    r"another|next|new|first|second|open|search|play|close|click|type|write|show|find|look|go|put|move|shift|switch|turn|set|make|send|tell|remind|call|add|"
+    r"uh|um|umm|hmm|like|please|hey|munchi|okay|ok)$|"
+    r"^(?:(?:in|on|to|at|from|into) )?(?:the |my |a |an |another |this |that |same |new )*(?:left|right|same|new|other|chrome|google|youtube|work)*\s*(?:tab|window|side|profile|page|side of the screen)$|"
+    r"^(?:write|make|take|add) (?:a |me a )?note(?: that)?$|^remind me(?: (?:in|at|to|on))?(?: \w+){0,3}$(?<!to \w)|^(?:send|write) (?:a |an )?(?:message|email|mail|whatsapp)(?: to \w+)?$|"
+    r"^(?:open|go to) \w+ and (?:play|search|open|find|look for|write)$", re.I)
+
+
+# Words that are a whole command by themselves. Any other lone word is a scrap of a sentence or a noise.
+ALONE = re.compile(
+    r"(?:stop|yes|yeah|no|nope|okay|back|next|previous|pause|resume|play|undo|redo|save|enter|escape|copy|paste|cut|refresh|reload|mute|unmute|louder|quieter|brighter|darker|dimmer|"
+    r"screenshot|cancel|again|repeat|retry|first|second|third|fourth|fifth|last|one|two|three|four|five|time|date|battery|lock|bye|goodbye|minimi[sz]e|maximi[sz]e|fullscreen|scroll|help)", re.I)
+
+
+def only_a_scrap(words: str) -> bool:
+    said = re.findall(r"[\w']+", words)
+    return len(said) < 2 and not (said and ALONE.fullmatch(said[0]))
+
+
+def unfinished(words: str) -> bool:
+    """'Close the' and 'In another tab' want to go on. 'Close the tab' doesn't."""
+    said = re.sub(r"[\s.,!?…-]+$", "", words.strip())
+    if re.fullmatch(r"(?:stop|yes|no|back|next|pause|play|undo|save|enter|close it|play it|stop it)|.*\b(?:turn|switch|put|get) (?:it|that|this|the [\w ]+|[\w-]+) (?:on|off)|"
+                    r".*\b(?:turn|switch) on|.*\b(?:log|sign|zoom) in|(?:.*\b)?(?:what|who|how much|where)(?: is|'s) (?:this|that)", said, re.I):
+        return False
+    return only_a_scrap(said) or not ALONE.fullmatch(said) and bool(HANGS.search(said))
+
+
 def tidy(text: str, ends: str = " ,.!?") -> str:
     text = mend(text.replace("’", "'").replace("“", '"').replace("”", '"').strip())
     return POLITE.sub("", text, count=1).strip(ends) if text else ""

@@ -197,3 +197,23 @@ def test_names_that_sound_alike():
     assert likeness("Sarah", "Sara") >= 74
     assert likeness("baran", "Varun") >= 78 and likeness("Baroon", "Varun") >= 78 and likeness("Bilal", "Varun") < 60
     assert likeness("directly", "Zohaib Khan") < 60
+
+
+@pytest.mark.parametrize("words", [
+    "Open Chrome and", "In another tab,", "Close the", "Write a note that", "open YouTube and play", "On the right side", "Search for", "Click on the", "Hey Munchi", "Send a message to Ali",
+    "remind me in", "in my work profile", "", "Put the", "What is the", "Wasta", "Wikipedia",
+])
+def test_these_sentences_want_to_go_on(words):
+    from munchi.rules import unfinished
+
+    assert unfinished(words)
+
+
+@pytest.mark.parametrize("words", [
+    "Open Chrome", "Close the tab", "Close the Wikipedia tab.", "What is 15 times 12?", "Go back", "Stop", "Search for the weather", "Click on the red bag", "open another tab", "Open a Chrome profile.",
+    "Pause it", "Close everything you opened", "Turn it on", "What is this?", "Log in", "Scroll down", "remind me in 5 minutes to call home", "Yes", "The first one", "Turn the volume up", "Play the first video", "Screenshot", "Louder",
+])
+def test_these_sentences_are_over(words):
+    from munchi.rules import unfinished
+
+    assert not unfinished(words)

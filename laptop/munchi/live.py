@@ -29,11 +29,13 @@ ADDRESS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelangua
 MODEL = "gemini-4-live"
 SETUP_SECONDS = 9
 REST_SECONDS = 120  # after a refusal the backup takes over for this long
+KEEP_ALIVE = 30
+ANSWER_SECONDS = 4
 LONGEST_WAIT = 300  # pieces of sound kept while connecting, 30 seconds
 
 LISTENING = """
 
-You are listening all the time through a phone, in a room where people also talk to each other. Act only when somebody asks the laptop for something. For chatting, song words, noise, half sentences or talk about something else: call nothing and say nothing.
+You are listening all the time through a phone, in a room where people also talk to each other. If a sentence is clearly unfinished, such as "close the", call nothing and wait: the rest comes next, and then act on both parts together. Act only when somebody asks the laptop for something. For chatting, song words, noise, half sentences or talk about something else: call nothing and say nothing.
 People speak English with a Pakistani or Indian accent. Think about what makes sense for a laptop: "that Chrome tab", not "date chrome tape".
 Call the functions at once, without asking first and without announcing it. Call each one only once per request. For a request with several parts, call all the functions together in the right order. Pages open as tabs in one Chrome window. Use another=window only when they want a separate window or a page on one side of the screen next to another; then open it first and place it after that. "Open Chrome" is `open_app`, "open a Chrome profile" is `open_chrome_profile`. To play a song or video always use `play_video`, never `open_website` or `operate`. "The first video" or "the second result" on a page is `click` with those words. Stay silent afterwards: the laptop shows the result.
 If a function result holds a question with options, the next words are probably the answer to it: call `choose`."""
@@ -54,12 +56,13 @@ Call = tuple[str, str, dict]  # id, name, arguments
 class Gate:
     """Lets the voice near the phone through. Everything quieter, such as a song in the room, becomes silence."""
 
-    HOLD = 6  # pieces of 100 ms kept open after the last loud one
+    HOLD = 3  # pieces of 100 ms kept open after the last loud one
 
     def __init__(self):
         self._levels: deque[float] = deque(maxlen=40)
         self._before: deque[bytes] = deque(maxlen=3)
         self._left = 0
+        self.loud = False
 
     @property
     def open(self) -> bool:
@@ -71,13 +74,70 @@ class Gate:
         around = float(np.percentile(self._levels, 20)) if len(self._levels) >= 10 else 0.0
         self._levels.append(level)
         was_open = self.open
-        self._left = self.HOLD if level > max(0.006, 2.2 * around) else max(self._left - 1, 0)
+        self.loud = level > max(0.006, 2.2 * around)
+        self._left = self.HOLD if self.loud else max(self._left - 1, 0)
         if not self.open:
             self._before.append(pcm)
             return [bytes(len(pcm))]
         early = [] if was_open else list(self._before)
         self._before.clear()
         return [*early, pcm]
+
+
+class Turns:
+    """Decides when a sentence begins and when it is over.
+
+    Silence alone is not enough: people stop to think in the middle of "close the ... Wikipedia
+    tab". So after a short silence the words so far are read, and an unfinished sentence gets more time.
+    """
+
+    READ_AFTER, ENOUGH, PATIENT, LONGEST = 3, 6, 26, 250  # pieces of 100 ms
+
+    def __init__(self, begin: Callable[[], None], feed: Callable[[bytes], None], end: Callable[[], None], so_far: Callable[[], Awaitable[str]], unfinished: Callable[[str], bool]):
+        self.gate = Gate()
+        self.begin, self.feed, self.end, self.so_far, self.unfinished = begin, feed, end, so_far, unfinished
+        self.speaking, self._silence, self._length = False, 0, 0
+        self._reading: asyncio.Task | None = None
+
+    def take(self, pcm: bytes) -> None:
+        pieces = self.gate.take(pcm)
+        if not self.speaking:
+            if not self.gate.open:
+                return
+            self.speaking, self._silence, self._length = True, 0, 0
+            self.begin()
+            for piece in pieces:
+                self.feed(piece)
+        else:
+            self.feed(pcm)
+        self._length += 1
+        if self.gate.loud:
+            self._silence = 0
+            self._forget()
+        else:
+            self._silence += 1
+        if self._silence == self.READ_AFTER:
+            self._reading = asyncio.ensure_future(self.so_far())
+        if self._length >= self.LONGEST or self._silence >= self._patience():
+            self.stop()
+
+    def _patience(self) -> int:
+        if self._reading is None or not self._reading.done():
+            return self.PATIENT  # its words are not known yet
+        if self._reading.cancelled() or self._reading.exception():
+            return self.ENOUGH
+        return self.PATIENT if self.unfinished(self._reading.result()) else self.ENOUGH
+
+    def _forget(self) -> None:
+        if self._reading:
+            self._reading.cancel()
+        self._reading = None
+
+    def stop(self) -> None:
+        if self.speaking:
+            self.speaking = False
+            self._forget()
+            self.end()
 
 
 class LiveEar:
@@ -90,9 +150,11 @@ class LiveEar:
         self.ready = False
         self._rest_until = 0.0
         self._task: asyncio.Task | None = None
-        self._sound: asyncio.Queue[bytes] = asyncio.Queue(LONGEST_WAIT)
+        self._sound: asyncio.Queue[bytes | str] = asyncio.Queue(LONGEST_WAIT)
         self._socket = None
         self._handle = ""
+        self._answered = asyncio.Event()
+        self._answered.set()
         self._new_turn()
 
     @property
@@ -116,7 +178,15 @@ class LiveEar:
             task.cancel()
             await asyncio.wait([task], timeout=2)
 
-    def feed(self, pcm: bytes) -> None:
+    def begin(self) -> None:
+        """A sentence begins."""
+        self.feed("activityStart")
+
+    def end(self) -> None:
+        """The sentence is over. Now the service answers."""
+        self.feed("activityEnd")
+
+    def feed(self, pcm: bytes | str) -> None:
         if self._sound.full():
             self._sound.get_nowait()
         self._sound.put_nowait(pcm)
@@ -159,7 +229,7 @@ class LiveEar:
             "tools": [{"functionDeclarations": [*functions, *({**extra, "behavior": "NON_BLOCKING"} for extra in (CHOOSE, REST))]}],
             "inputAudioTranscription": {}, "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": {"handle": self._handle} if self._handle else {},
-            "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 550}, "activityHandling": "NO_INTERRUPTION"},
+            "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}, "activityHandling": "NO_INTERRUPTION"},
         }
 
     async def _talk(self) -> bool:
@@ -171,6 +241,7 @@ class LiveEar:
             first = json.loads(await asyncio.wait_for(socket.recv(), SETUP_SECONDS))
             if "setupComplete" not in first:
                 raise ValueError("it didn't accept the start")
+            self._answered.set()
             self.ready = True
             log.info("live voice ready after %.1f s", time.monotonic() - began)
             speaking = asyncio.create_task(self._send_sound())
@@ -186,10 +257,29 @@ class LiveEar:
         await self._socket.send(json.dumps(message))
 
     async def _send_sound(self) -> None:
+        waiting = None
         while True:
-            pcm = await self._sound.get()
+            try:
+                pcm = waiting or await asyncio.wait_for(self._sound.get(), KEEP_ALIVE)
+            except asyncio.TimeoutError:
+                pcm = bytes(RATE // 5)  # after two minutes without a word the service would hang up
+            waiting = None
+            if isinstance(pcm, str):
+                if pcm == "activityStart":  # a sentence that comes before the last answer would be dropped without a word
+                    try:
+                        await asyncio.wait_for(self._answered.wait(), ANSWER_SECONDS)
+                    except asyncio.TimeoutError:
+                        log.info("no answer to the last sentence, going on")
+                else:
+                    self._answered.clear()
+                await self._send(realtimeInput={pcm: {}})
+                continue
             while len(pcm) < RATE // 2 and not self._sound.empty():  # catching up after connecting
-                pcm += self._sound.get_nowait()
+                more = self._sound.get_nowait()
+                if isinstance(more, str):
+                    waiting = more
+                    break
+                pcm += more
             await self._send(realtimeInput={"audio": {"data": base64.b64encode(pcm).decode(), "mimeType": f"audio/pcm;rate={RATE}"}})
 
     # What comes back
@@ -208,6 +298,7 @@ class LiveEar:
             self._calls += [(str(call.get("id", "")), call["name"], _clean(call.get("args") or {})) for call in asked]
             self._later()
         if content.get("turnComplete"):
+            self._answered.set()
             if self._calls:
                 self._later(0.05)
             elif self._words.strip():
