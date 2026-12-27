@@ -31,6 +31,7 @@ include = ["munchi*"]
 munchi = ["fonts/*.ttf"]
 
 [tool.pytest.ini_options]
+markers = ["theirs_may_change: the user has asked to change their own window"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

@@ -104,6 +104,17 @@ def skeleton(name: str) -> str:
     return re.sub(r"(.)\1+", r"\1", name)
 
 
+def plain_title(text: str) -> str:
+    """A window or tab title without what Chrome adds to it, such as "Audio playing" or its own name."""
+    text = re.sub(r"\s+-\s+(?:Audio (?:playing|muted)|Camera(?: or microphone)? recording|Microphone recording|(?:High )?memory usage[^-]*|Network error|Tab content shared|[^-]* sharing [^-]*)(?=\s+-\s|$)", "", text, flags=re.I)
+    return re.sub(r"^\(\d+\)\s*", "", text).strip()
+
+
+def same_title(name: str, title: str) -> bool:
+    name, title = plain_title(name), plain_title(title)
+    return bool(name) and bool(title) and (name == title or title.startswith(name) or name.startswith(title))
+
+
 def first_sentence(text: str) -> str:
     """'It is Rs. 679. Another costs more.' gives 'It is Rs. 679.'"""
     return re.split(r"(?<=[.!?])(?<!\bRs\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bSt\.)(?<!\bNo\.)(?<!\bMrs\.)\s+(?=[\"“(]?[A-Z])", text.strip())[0]

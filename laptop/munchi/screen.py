@@ -83,6 +83,17 @@ def tabs(pid: int, title: str) -> tuple[int, str]:
     return answer.get("tabs", 0), answer.get("address", "")
 
 
+def tab_names(pid: int, title: str) -> tuple[list[str], int]:
+    """The tabs of a Chrome window from left to right, and which one is showing. ([], -1) if it can't be told."""
+    answer = EYES.ask(do="tab_names", pid=pid, title=title)
+    return answer.get("names", []), answer.get("showing", -1)
+
+
+def tab_do(pid: int, title: str, index: int, what: str) -> bool:
+    """`what` is "show" or "close"."""
+    return bool(EYES.ask(do="tab_do", pid=pid, title=title, index=index, what=what).get("ok"))
+
+
 def buttons(pid: int, title: str) -> list[str]:
     """The names on a Chrome window's toolbar. One of them is the profile."""
     return EYES.ask(do="tabs", pid=pid, title=title).get("buttons", [])

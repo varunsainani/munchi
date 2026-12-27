@@ -22,6 +22,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib  # noqa: E402
 
 from .screen import Item  # noqa: E402
+from .words import same_title  # noqa: E402
 
 MOST_NODES, MOST_SECONDS = 6000, 3.0
 PRESSABLE = {
@@ -41,16 +42,6 @@ def _start() -> None:
         Atspi.init()
         Atspi.set_timeout(900, 3000)
         _ready = True
-
-
-def same_title(name: str, title: str) -> bool:
-    """Chrome tells assistive tools more than it writes in the title, such as "Audio playing"."""
-    def plain(text: str) -> str:
-        text = re.sub(r"\s+-\s+(?:Audio (?:playing|muted)|Camera(?: or microphone)? recording|Microphone recording|(?:High )?memory usage[^-]*|Network error|Tab content shared|[^-]* sharing [^-]*)(?=\s+-\s|$)", "", text, flags=re.I)
-        return re.sub(r"^\(\d+\)\s*", "", text).strip()
-
-    name, title = plain(name), plain(title)
-    return bool(name) and (name == title or title.startswith(name) or name.startswith(title)) and bool(title)
 
 
 def _frame(pid: int, title: str):
@@ -121,6 +112,48 @@ def tabs(pid: int, title: str) -> tuple[int, str, list[str]]:
             return found, address, buttons[:60]
         except GLib.Error:
             return 0, "", []
+
+
+def _tab_nodes(pid: int, title: str) -> list:
+    frame = _frame(pid, title)
+    if frame is None or not same_title(frame.get_name() or "", title):
+        return []
+    queue, found, count = deque([frame]), [], 0
+    while queue and count < 3000:
+        node = queue.popleft()
+        count += 1
+        role = node.get_role_name()
+        if role == "page tab":
+            found.append(node)
+        elif not role.startswith("document"):
+            queue += [c for c in (node.get_child_at_index(i) for i in range(min(node.get_child_count(), 300))) if c]
+    return found
+
+
+def tab_names(pid: int, title: str) -> tuple[list[str], int]:
+    """The tabs of a Chrome window from left to right, and which one is showing."""
+    with _LOCK:
+        _start()
+        try:
+            nodes = _tab_nodes(pid, title)
+            showing = next((i for i, node in enumerate(nodes) if node.get_state_set().contains(Atspi.StateType.SELECTED)), -1)
+            return [node.get_name() or "" for node in nodes], showing
+        except GLib.Error:
+            return [], -1
+
+
+def tab_do(pid: int, title: str, index: int, what: str) -> bool:
+    """Shows or closes one tab, without the mouse and without bringing the window forward."""
+    with _LOCK:
+        _start()
+        try:
+            node = _tab_nodes(pid, title)[index]
+            if what == "close":
+                parts = [node.get_child_at_index(i) for i in range(node.get_child_count())]
+                node = next(part for part in parts if part and (part.get_name() or "") == "Close")
+            return bool(Atspi.Action.do_action(node.get_action_iface(), 0))
+        except (GLib.Error, IndexError, StopIteration, AttributeError, TypeError):
+            return False
 
 
 def _label(node, name: str) -> str:
@@ -230,6 +263,10 @@ def serve() -> None:
                 kept[turn] = items
                 kept.pop(turn - 4, None)
                 answer = {"items": [[i.kind, i.name, i.box, i.value] for i in items], "text": words, "turn": turn}
+            elif ask["do"] == "tab_names":
+                answer = dict(zip(("names", "showing"), tab_names(ask["pid"], ask["title"])))
+            elif ask["do"] == "tab_do":
+                answer = {"ok": tab_do(ask["pid"], ask["title"], ask["index"], ask["what"])}
             elif ask["do"] == "tabs":
                 answer = dict(zip(("tabs", "address", "buttons"), tabs(ask["pid"], ask["title"])))
             else:

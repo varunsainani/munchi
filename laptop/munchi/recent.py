@@ -7,9 +7,10 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from .words import likeness
+from .words import likeness, plain_title
 
 KEEP_SECONDS = 45 * 60
+PAGES = ("site", "video")
 
 IT = r"(?:it|that|this one|that one|this thing|that thing|the same(?: one| thing)?)"
 CHROME_THING = r"(?:last |other |new )?(?:google )?chrome(?: (?:tab|window|page|profile|browser))?|(?:last |other |new )?(?:tab|browser|profile|chrome tape|tape)"
@@ -41,6 +42,7 @@ class Thing:
 class Recent:
     def __init__(self):
         self.things: deque[Thing] = deque(maxlen=40)
+        self.beside = False  # the next page was opened next to another one
         self.place = ""  # the side of the screen that the next page takes over
         self.talk: deque[tuple[float, str, str, bool]] = deque(maxlen=14)
 
@@ -49,15 +51,23 @@ class Recent:
         thing = Thing(kind, name, window=window, details={k: v for k, v in details.items() if v})
         if self.place and kind in ("site", "video"):
             thing.details["place"], self.place = self.place, ""
-        for old in [t for t in self.things if t.kind == kind and (t.window == window if window else t.name.lower() == name.lower())]:
+        def same(t: Thing) -> bool:
+            if kind in PAGES and window:  # one window can hold several pages
+                return t.kind in PAGES and t.window == window and t.details.get("url", "") == details.get("url", "")
+            return t.kind == kind and (t.window == window if window else t.name.lower() == name.lower())
+
+        for old in [t for t in self.things if same(t)]:
             self.things.remove(old)
         self.things.appendleft(thing)
         return thing
 
-    def forget(self, window: int) -> None:
-        """That window makes room for another page."""
-        for thing in [t for t in self.things if t.window == window]:
+    def drop(self, thing: Thing) -> None:
+        """It is closed, or another page took its place."""
+        if thing in self.things:
             self.things.remove(thing)
+
+    def pages_in(self, window: int) -> list[Thing]:
+        return [t for t in self.things if t.window == window and t.kind in PAGES]
 
     def touch(self, thing: Thing) -> None:
         """It is what the user is dealing with now."""
@@ -87,14 +97,21 @@ class Recent:
         for kind, names in KIND_WORDS.items():
             if said in names and (found := self.last(kind, windows=windows)):
                 return found
-        said = re.sub(r"\s+(?:one|window|video|song|page)$", "", said)
+        said = re.sub(r"\s+(?:one|window|video|song|page|tab|tabs|website|site|chrome tab|profile)$", "", said)
         named = [(self._fit(said, t), t) for t in self.things if t.window in windows]
         best = max(named, key=lambda row: row[0], default=(0, None))
         return best[1] if best[0] >= 84 else None
 
+    def named(self, said: str) -> Thing | None:
+        """Something from the last minutes by its name, open or closed."""
+        said = re.sub(r"^(?:the|my|that|this)\s+|\s+(?:one|window|page|tab|website|site|app)$", "", said.lower().strip())
+        best = max(((self._fit(said, t), t) for t in self.things), key=lambda row: row[0], default=(0, None))
+        return best[1] if said and best[0] >= 84 else None
+
     @staticmethod
     def _fit(said: str, thing: Thing) -> float:
-        names = [thing.name, thing.details.get("query", ""), thing.details.get("site", "")]
+        names = [thing.name, thing.details.get("query", ""), thing.details.get("site", ""), plain_title(thing.details.get("title", ""))]
+        said = re.sub(r"\s+-\s+google chrome$", "", said)
         whole = max(likeness(said, name) for name in names if name)
         words = set(re.findall(r"\w+", " ".join(names).lower()))
         asked = re.findall(r"\w+", said)

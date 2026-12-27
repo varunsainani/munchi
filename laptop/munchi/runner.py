@@ -393,7 +393,9 @@ class Runner:
             thing = next((t for t in self.recent.things if t.window == w.id and not t.details.get("was_open")), None)
             facts = ["opened by Munchi" if thing else "the user's own", *([f"on the {thing.details['place']}"] if thing and thing.details.get("place") in ("left", "right") else []),
                      *(["in front"] if front and front.id == w.id else [])]
-            lines.append(f"- “{w.title[:70]}” ({w.app.split()[-1]}, {', '.join(facts)})")
+            pages = self.recent.pages_in(w.id)
+            tabs = f", its tabs: {'; '.join(p.name[:40] for p in pages)}" if len(pages) > 1 else ""
+            lines.append(f"- “{w.title[:70]}” ({w.app.split()[-1]}, {', '.join(facts)}{tabs})")
         return "\n\nWindows open now:\n" + "\n".join(lines) if lines else ""
 
     def situation(self, words: str) -> str:
@@ -498,15 +500,27 @@ def in_order(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]
         song = next((re.match(r"(?:find and )?play (?P<q>.+?)(?: (?:in|on|from) .*)?$", str(args.get("goal", "")).strip(" ."), re.I) for name, args in calls if name == "operate"), None)
         if song:
             calls = [("play_video", {"query": song["q"]}) if name == "operate" else (name, args) for name, args in calls if name != "open_website"]
+    opens = lambda call: call[0] in ("open_website", "search", "search_site", "play_video")  # noqa: E731
+    if any(map(opens, calls)):  # the page brings its own new tab
+        new_tab = ("shortcut", {"what": "new_tab"})
+        if new_tab in calls and next(i for i, c in enumerate(calls) if c == new_tab) < max(i for i, c in enumerate(calls) if opens(c)):
+            after = calls.index(new_tab)
+            follower = next(i for i, c in enumerate(calls) if opens(c) and i > after)
+            calls = [(name, {**args, "another": args.get("another", "yes")}) if i == follower else (name, args) for i, (name, args) in enumerate(calls) if i != after]
     places = lambda call: call[0] == "window" and call[1].get("move") in ("left", "right", "maximise")  # noqa: E731
-    fresh = lambda call: call[0] in OPENS or call == ("shortcut", {"what": "new_tab"})  # noqa: E731
+    fresh = lambda call: call[0] in OPENS  # noqa: E731
+    new = re.search(r"\b(?:another|new|second|also open|side,? (?:open|play|search|show|start))\b", words, re.I)
     first = next((i for i, call in enumerate(calls) if places(call)), None)
-    if first is None or not any(fresh(call) for call in calls[first + 1:]) or any(fresh(call) for call in calls[:first]):
-        return calls
-    if not re.search(r"\b(?:another|new|second|also open|side,? (?:open|play|search|show|start))\b", words, re.I):
+    if first is None or not new or not any(map(fresh, calls)):
         return calls  # "put it left and open mail" is meant in that order
-    moved = (calls[first][0], {**calls[first][1], "name": "it"})
-    return [*calls[:first], *calls[first + 1:], moved]
+    if not any(map(fresh, calls[:first])):
+        moved = (calls[first][0], {**calls[first][1], "name": "it"})
+        calls = [*calls[:first], *calls[first + 1:], moved]
+        first = len(calls) - 1
+    before = next(i for i in range(first - 1, -1, -1) if fresh(calls[i]))
+    if opens(calls[before]) and calls[first][1]["move"] != "maximise":  # to stand on one side it needs a window of its own
+        calls[before] = (calls[before][0], {**calls[before][1], "another": "window"})
+    return calls
 
 
 def in_short(results: list[str]) -> str:

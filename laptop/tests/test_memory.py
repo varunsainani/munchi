@@ -107,6 +107,10 @@ class Desk:
         return lambda *a: self.moves.append((name, *a))
 
 
+async def nothing(*_):
+    """This pretend Chrome only knows windows. Tabs have their own tests."""
+
+
 @pytest.fixture
 def talk(munchi, monkeypatch):  # noqa: F811
     """Munchi with a pretend YouTube, Chrome and screen. Returns a function that speaks and gives the answer."""
@@ -120,6 +124,8 @@ def talk(munchi, monkeypatch):  # noqa: F811
             return desk.add(url)
 
     monkeypatch.setattr(screen, "tabs", lambda pid, title: (1, title))  # each page has a window of its own
+    monkeypatch.setattr(screen, "tab_names", lambda pid, title: ([title], 0))
+    monkeypatch.setattr(web, "_new_tab", nothing)
 
     async def in_profile(ctx, profile, url=""):
         munchi.profiles_used.append(profile.label)
@@ -167,7 +173,7 @@ async def test_close_both(talk):
     await talk("play lofi music")
     await talk("open wikipedia")
     mine = talk.desk.add("My own work", "editor")
-    assert await talk("close both of them") == "Closed 2 windows" and list(talk.desk.open) == [mine.id]
+    assert await talk("close both of them") == "Closed 2 tabs" and list(talk.desk.open) == [mine.id]
 
 
 async def test_it_moves_on_with_the_conversation(talk):

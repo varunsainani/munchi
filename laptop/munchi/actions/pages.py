@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .. import screen
 from ..desktop import Window
+from ..words import plain_title
 from .core import Failed
 
 ENDING = re.compile(r"\s+[-–—]\s+(?:Google )?Chrome$")
@@ -54,16 +55,105 @@ async def close_tab(ctx, window: Window, url: str) -> bool:
     return True
 
 
-async def close_ours(ctx, wid: int) -> bool:
-    """Closes something Munchi opened. False if it had to be left, because it can't be told apart from the user's tabs."""
-    window = next((w for w in ctx.desktop.windows() if w.id == wid), None)
+def page_title(window: Window) -> str:
+    return plain_title(ENDING.sub("", window.title))
+
+
+def _window(ctx, wid: int) -> Window | None:
+    return next((w for w in ctx.desktop.windows() if w.id == wid), None)
+
+
+async def _tabs(window: Window) -> tuple[list[str], int]:
+    return await asyncio.to_thread(screen.tab_names, window.pid, window.title)
+
+
+async def tab_of(ctx, thing) -> int | None:
+    """Which tab of its window a page is in. First by its title, then by looking at each tab's address."""
+    window = _window(ctx, thing.window)
+    if window is None:
+        return None
+    names, showing = await _tabs(window)
+    wanted = plain_title(thing.details.get("title", ""))
+    same = [i for i, name in enumerate(names) if wanted and plain_title(name) == wanted]
+    if same:
+        return showing if showing in same else same[-1]
+    host = site_of(thing.details.get("url", "")).split(".")[0]
+    for i in sorted(range(len(names)), key=lambda i: (host not in names[i].lower(), i != showing)):
+        window = _window(ctx, thing.window)
+        if not await asyncio.to_thread(screen.tab_do, window.pid, window.title, i, "show"):
+            continue
+        await ctx.sleep(0.2)
+        window = _window(ctx, thing.window)
+        if same_site((await asyncio.to_thread(screen.tabs, window.pid, window.title))[1], thing.details.get("url", "")):
+            thing.details["title"] = page_title(window)  # it has moved on since
+            return i
+    return None
+
+
+async def show_tab(ctx, thing) -> bool:
+    """Brings a page Munchi opened to the front. False if its tab is gone."""
+    window = _window(ctx, thing.window)
+    if window is None:
+        return False
+    ctx.desktop.activate(window.id)
+    if not is_users_own(window):
+        return True
+    names, showing = await _tabs(window)
+    if len(names) < 2:
+        return True
+    index = await tab_of(ctx, thing)
+    if index is None:
+        return False
+    window = _window(ctx, thing.window)
+    return index == showing or await asyncio.to_thread(screen.tab_do, window.pid, window.title, index, "show")
+
+
+def _closed(ctx, thing) -> None:
+    """Gone from the screen, but "open it again" still knows it."""
+    thing.window = 0
+    if thing in ctx.recent.things:
+        ctx.recent.touch(thing)
+
+
+async def close_page(ctx, thing) -> bool:
+    """Closes one thing Munchi opened, and only that. False if it can't be told apart from the user's own tabs."""
+    window = _window(ctx, thing.window)
+    if window is None:
+        _closed(ctx, thing)
+        return True
+    if is_users_own(window):
+        names, _ = await _tabs(window)
+        if not names:
+            return False
+        if len(names) > 1:
+            index = await tab_of(ctx, thing)
+            window = _window(ctx, thing.window)
+            if index is None or not await asyncio.to_thread(screen.tab_do, window.pid, window.title, index, "close"):
+                return False
+            _closed(ctx, thing)
+            return True
+    ctx.desktop.close(window.id)
+    _closed(ctx, thing)
+    return True
+
+
+async def close_window(ctx, wid: int) -> bool:
+    """Closes a window with everything Munchi opened in it. Tabs the user added stay, and then the answer is False."""
+    window, pages = _window(ctx, wid), ctx.recent.pages_in(wid)
     if window is None:
         return True
-    if not is_users_own(window):
-        ctx.desktop.close(wid)
-        return True
-    opened = next((t for t in ctx.recent.things if t.window == wid), None)
-    return await close_tab(ctx, window, opened.details.get("url", "") if opened else "")
+    if is_users_own(window):
+        names, _ = await _tabs(window)
+        if not names or len(names) > max(len(pages), 1):
+            for page in pages if names else []:
+                await close_page(ctx, page)
+            return False
+        if len(names) == 1 and pages and await tab_of(ctx, pages[0]) is None and not pages[0].details.get("blank"):
+            return False  # only a page of the user's is left in it
+    ctx.desktop.close(wid)
+    for page in reversed(pages):
+        _closed(ctx, page)
+    return True
 
 
 async def keep_addresses_ready(hosts: list[str]) -> None:

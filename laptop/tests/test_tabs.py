@@ -21,52 +21,105 @@ WORK = Profile("Profile 5", "Work", "Nadia", "Work")
 
 @pytest.fixture
 def chrome(munchi, monkeypatch):  # noqa: F811
-    """A pretend Chrome. Each window has a list of tabs, and the last one is in front."""
+    """A pretend Chrome. Each window has tabs from left to right, and one of them is showing."""
     desk = munchi.desktop = Desk()
-    tabs, pressed = {}, []
+    tabs, showing, pressed = {}, {}, []
+
+    def titled(wid):
+        address = tabs[wid][showing[wid]]
+        desk.open[wid] = Window(wid, f"{name_of(address)} - Google Chrome", CHROME, 7)
+        return desk.open[wid]
 
     def add(*addresses):
-        window = desk.add(addresses[-1].split("/")[0].title(), CHROME, 7)
-        tabs[window.id] = list(addresses)
+        window = desk.add("new", CHROME, 7)
+        tabs[window.id], showing[window.id] = list(addresses), len(addresses) - 1
         desk.activate(window.id)
-        return window
+        return titled(window.id)
 
-    def look(pid, title):
-        found = next((i for i, w in desk.open.items() if w.title == title and i in tabs), None)
-        return (len(tabs[found]), tabs[found][-1]) if found else (0, "")
+    def find(title):
+        return next((i for i, w in desk.open.items() if w.title == title and i in tabs), None)
+
+    def close(wid, index):
+        tabs[wid].pop(index)
+        if not tabs[wid]:
+            return desk.close(wid)
+        showing[wid] = min(showing[wid] - (index < showing[wid]), len(tabs[wid]) - 1)
+        titled(wid)
+
+    def tab_do(pid, title, index, what):
+        wid = find(title)
+        if wid is None or index >= len(tabs[wid]):
+            return False
+        if what == "close":
+            close(wid, index)
+        else:
+            showing[wid] = index
+            titled(wid)
+        return True
 
     def keys(which):
         pressed.append(which)
         active = desk.active()
         if which == "ctrl+w" and active:
-            tabs[active.id].pop()
+            close(active.id, showing[active.id])
+        if which == "ctrl+t" and active:
+            tabs[active.id].append("newtab")
+            showing[active.id] = len(tabs[active.id]) - 1
+            titled(active.id)
+
+    def launch(*command):
+        """What Chrome does with an address: a new window, or a tab in the window that was used last."""
+        address = next((c.split("//")[-1] for c in command[1:] if not c.startswith("--")), "newtab")
+        if "--new-window" in command or not desk.active() or desk.active().id not in tabs:
+            return add(address)
+        wid = desk.active().id
+        tabs[wid].append(address)
+        showing[wid] = len(tabs[wid]) - 1
+        titled(wid)
 
     desk.keys = keys
     desk.activate = lambda wid: setattr(desk, "front", wid)
-    monkeypatch.setattr(screen, "tabs", look)
-    munchi.add, munchi.tabs, munchi.pressed = add, tabs, pressed
+    monkeypatch.setattr(web, "launch", launch)
+    monkeypatch.setattr(web, "loaded", lambda *_: asyncio.sleep(0))
+    monkeypatch.setattr(screen, "tabs", lambda pid, title: (len(tabs[i]), tabs[i][showing[i]]) if (i := find(title)) else (0, ""))
+    monkeypatch.setattr(screen, "tab_names", lambda pid, title: ([name_of(t) for t in tabs[i]], showing[i]) if (i := find(title)) else ([], -1))
+    monkeypatch.setattr(screen, "tab_do", tab_do)
+    munchi.add, munchi.tabs, munchi.pressed, munchi.showing = add, tabs, pressed, showing
     return munchi
+
+
+def name_of(address):
+    """'google.com/search?q=tea' has the title 'Tea Google.Com', as search pages have the question in their title."""
+    site, _, rest = address.removeprefix("www.").partition("/")
+    return f"{rest.split('=')[-1].replace('+', ' ')} {site}".strip().title()
 
 
 async def test_the_users_tabs_survive_close_everything(chrome):
     window = chrome.add("mail.google.com/mail", "dash.cloudflare.com", "github.com")
     chrome.recent.add("site", "github", window.id, url="https://github.com/", profile="Work")
     await chrome.begin("close everything you opened")
-    assert last(chrome, "result")["ok"]
     assert window.id in chrome.desktop.open and chrome.tabs[window.id] == ["mail.google.com/mail", "dash.cloudflare.com"]
+    assert last(chrome, "result")["text"] == "Closed 1 tab. Your own tabs are still open"
 
 
-async def test_never_closes_a_tab_the_user_moved_to(chrome):
+async def test_closes_its_own_tab_even_if_the_user_is_on_another_one(chrome):
     window = chrome.add("github.com", "mail.google.com/mail")
     chrome.recent.add("site", "github", window.id, url="https://github.com/", profile="Work")
     await chrome.begin("close everything you opened")
-    result = last(chrome, "result")
-    assert not result["ok"] and "your own tabs" in result["text"] and not chrome.pressed and window.id in chrome.desktop.open
+    assert chrome.tabs[window.id] == ["mail.google.com/mail"]
+
+
+async def test_never_closes_a_window_where_only_the_users_tab_is_left(chrome):
+    window = chrome.add("mail.google.com/mail")
+    chrome.recent.add("site", "github", window.id, url="https://github.com/", profile="Work")
+    await chrome.begin("close everything you opened")
+    assert chrome.tabs[window.id] == ["mail.google.com/mail"] and not last(chrome, "result")["ok"]
 
 
 async def test_leaves_a_window_it_cannot_see_into(chrome, monkeypatch):
     window = chrome.add("github.com")
     monkeypatch.setattr(screen, "tabs", lambda pid, title: (0, ""))
+    monkeypatch.setattr(screen, "tab_names", lambda pid, title: ([], -1))
     chrome.recent.add("site", "github", window.id, url="https://github.com/", profile="Work")
     job = chrome.begin("close it")
     await until(lambda: chrome.asking)
@@ -91,9 +144,8 @@ async def test_a_profile_that_brings_old_tabs_back_gets_a_second_window(chrome, 
         chrome.add(*(["mail.google.com/mail", "github.com"] if len(starts) == 1 else ["github.com"]))
 
     monkeypatch.setattr(web, "launch", launch)
-    monkeypatch.setattr(web, "loaded", lambda *_: asyncio.sleep(0))
     ctx = type("Ctx", (), {"desktop": chrome.desktop, "recent": chrome.recent, "sleep": staticmethod(lambda _: asyncio.sleep(0)), "wait_until": staticmethod(lambda check, *_: asyncio.sleep(0, check()))})()
-    window = await web.open_in_profile(ctx, WORK, "https://github.com/")
+    window = await web.open_in_profile(ctx, WORK, "https://github.com")
     old = next(i for i in chrome.tabs if i != window.id)
     assert len(starts) == 2 and chrome.tabs[window.id] == ["github.com"] and chrome.tabs[old] == ["mail.google.com/mail"]
 
@@ -198,71 +250,160 @@ def test_a_reminder_and_a_task():
 
 
 @pytest.fixture
-def desk(chrome, monkeypatch):
-    """The user has a window with their own tabs open. Pages Munchi opens get a window of their own."""
+def desk(chrome, monkeypatch, request):
+    """The user has a window with their own tabs open, and at the end it must be as it was."""
     chrome.settings.values["HANDS_PROFILES"] = "Work"
     monkeypatch.setattr(web, "profiles", lambda: [WORK])
     chrome.theirs = chrome.add("mail.google.com/mail", "youtube.com/watch")
     chrome.placed = []
     chrome.desktop.tile = lambda wid, side: chrome.placed.append((wid, side))
-
-    async def in_profile(ctx, profile, url=""):
-        return chrome.add(url.split("//")[-1] or "newtab")
-
-    monkeypatch.setattr(web, "open_in_profile", in_profile)
-    return chrome
+    chrome.do = lambda words, *calls: chrome.begin_calls(words, list(calls)).task
+    yield chrome
+    if not request.node.get_closest_marker("theirs_may_change"):
+        assert chrome.tabs[chrome.theirs.id] == ["mail.google.com/mail", "youtube.com/watch"]
+        assert chrome.theirs.id not in [wid for wid, _ in chrome.placed]
 
 
 def mine(desk):
     return [i for i in desk.desktop.open if i != desk.theirs.id]
 
 
+def tabs_open(desk):
+    """The tabs of Munchi's only window."""
+    assert len(mine(desk)) == 1, f"one window expected, not {len(mine(desk))}"
+    return [name_of(t) for t in desk.tabs[mine(desk)[0]]]
+
+
+SEARCH = lambda q, **more: ("search", {"query": q, **more})  # noqa: E731
+
+
 def test_open_chrome_and_search_is_one_thing():
     assert read("Hey Munchi, open the Chrome and search for the Karachi weather.", []) == [("search", {"query": "Karachi weather", "where": "google"})]
 
 
-async def test_chrome_opens_a_window_of_its_own(desk):
+async def test_chrome_opens_a_window_of_its_own_once(desk):
     await desk.begin("open chrome")
-    assert last(desk, "result")["ok"] and len(mine(desk)) == 1 and desk.tabs[desk.theirs.id] == ["mail.google.com/mail", "youtube.com/watch"]
-
-
-async def test_the_next_page_takes_the_empty_window_and_its_side(desk):
-    await desk.begin_calls("on the right side open another tab and search for tea", [
-        ("shortcut", {"what": "new_tab"}), ("window", {"move": "right"}), ("search", {"query": "tea"})]).task
-    assert len(mine(desk)) == 1 and desk.placed[-1] == (mine(desk)[0], "right")
-    assert desk.theirs.id not in [wid for wid, _ in desk.placed]
-
-
-async def test_another_tab_keeps_the_first_one(desk):
-    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
-    await desk.begin_calls("search milk in another tab", [("search", {"query": "milk", "another": "yes"})]).task
-    assert len(mine(desk)) == 2
-    await desk.begin_calls("search sugar", [("search", {"query": "sugar"})]).task
-    assert len(mine(desk)) == 2, "without 'another' the page is replaced"
-
-
-@pytest.mark.parametrize("name", ["", "it", "Google Chrome", "that chrome tab", "chrome tab", "tab", "that chrome tape"])
-async def test_that_chrome_tab_is_munchis_own(desk, name):
-    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
-    desk.desktop.activate(desk.theirs.id)
-    await desk.begin_calls("shift it to the left side", [("window", {"move": "left", **({"name": name} if name else {})})]).task
-    assert desk.placed == [(mine(desk)[0], "left")]
-
-
-async def test_close_all_the_profiles_you_opened_leaves_none(desk):
     await desk.begin("open chrome")
-    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
-    await desk.begin_calls("another", [("open_website", {"site": "github", "another": "yes"})]).task
+    assert tabs_open(desk) == ["Newtab"] and last(desk, "result")["text"] == "Chrome is in front"
+
+
+async def test_another_tab_is_a_tab_in_the_same_window(desk):
+    await desk.do("search for the weather", SEARCH("weather"))
+    desk.desktop.activate(desk.theirs.id)  # the user looks at their own window in between
+    await desk.do("Open another tab in same window. And search for the Wikipedia.", ("shortcut", {"what": "new_tab"}), ("search_site", {"site": "Wikipedia", "query": "Wikipedia"}))
+    assert len(tabs_open(desk)) == 2 and "Weather" in tabs_open(desk)[0] and "Wikipedia" in tabs_open(desk)[1]
+
+
+async def test_two_tabs_and_then_youtube(desk):
+    await desk.do("Open the Chrome. And open two tabs", ("open_app", {"name": "google-chrome"}), ("search_site", {"another": "yes", "query": "Karachi weather", "site": "Wikipedia"}), SEARCH("weather of Karachi", another="yes"))
+    await desk.do("In another tab, open the YouTube.", ("shortcut", {"what": "new_tab"}), ("open_website", {"site": "youtube.com"}))
+    assert len(tabs_open(desk)) == 3 and tabs_open(desk)[-1] == "Youtube.Com" and "Newtab" not in tabs_open(desk)
+
+
+async def test_a_new_search_takes_the_place_of_the_last_one(desk):
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search milk", SEARCH("milk"))
+    assert tabs_open(desk) == ["Github.Com", "Milk Google.Com"]
+
+
+async def test_goes_back_to_a_tab_that_is_open(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    assert len(tabs_open(desk)) == 2 and desk.showing[mine(desk)[0]] == 0
+    await desk.do("go to the google tab", ("window", {"move": "focus", "name": "google search"}))
+    assert desk.showing[mine(desk)[0]] == 1
+
+
+@pytest.mark.parametrize("name", ["github", "the github tab", "Github.Com - Google Chrome", "that github website"])
+async def test_closes_only_that_tab(desk, name):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("close it", ("window", {"move": "close", "name": name}))
+    assert last(desk, "result")["ok"] and tabs_open(desk) == ["Tea Google.Com"]
+
+
+@pytest.mark.parametrize("name", ["", "it", "that chrome tab", "tab"])
+async def test_that_tab_is_the_last_one(desk, name):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("close that tab", ("window", {"move": "close", "name": name}))
+    assert tabs_open(desk) == ["Github.Com"]
+
+
+async def test_a_page_whose_title_has_changed_is_still_found(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    desk.tabs[mine(desk)[0]][0] = "github.com/someone/project"
+    await desk.do("close github", ("window", {"move": "close", "name": "github"}))
+    assert tabs_open(desk) == ["Tea Google.Com"]
+
+
+async def test_on_the_right_side_gets_a_window_next_to_the_first(desk):
+    await desk.do("search tea", SEARCH("tea"))
+    first = mine(desk)[0]
+    await desk.do("On the right side, open another tab and search milk", ("window", {"move": "right"}), ("shortcut", {"what": "new_tab"}), SEARCH("milk"))
+    second = next(i for i in mine(desk) if i != first)
+    assert sorted(desk.placed) == sorted([(second, "right"), (first, "left")]) and len(desk.tabs[first]) == len(desk.tabs[second]) == 1
+
+
+async def test_one_of_two_tabs_goes_to_a_side(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("put github on the left", ("window", {"move": "left", "name": "github"}))
+    alone = next(i for i in mine(desk) if [name_of(t) for t in desk.tabs[i]] == ["Github.Com"])
+    assert len(mine(desk)) == 2 and desk.placed == [(alone, "left")]
+
+
+async def test_shift_it_moves_the_whole_window(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("shift it to the left side", ("window", {"move": "left"}))
+    assert len(tabs_open(desk)) == 2 and desk.placed == [(mine(desk)[0], "left")]
+
+
+async def test_put_it_left_and_open_mail_keeps_its_order(desk):
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("put it on the left and open github", ("window", {"move": "left"}), ("open_website", {"site": "github"}))
+    assert desk.placed == [(mine(desk)[0], "left")] and len(tabs_open(desk)) == 2
+
+
+async def test_close_everything_closes_the_window_with_all_its_tabs(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
     await desk.begin("close all the profiles you opened")
-    assert not mine(desk) and desk.theirs.id in desk.desktop.open and "left" not in last(desk, "result")["text"]
+    assert not mine(desk) and last(desk, "result")["text"] == "Closed 2 tabs"
 
 
+async def test_a_tab_the_user_added_stays(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    desk.tabs[mine(desk)[0]].append("docs.google.com/essay")
+    await desk.begin("close everything you opened")
+    assert tabs_open(desk) == ["Essay Docs.Google.Com"] or tabs_open(desk) == [name_of("docs.google.com/essay")]
+
+
+@pytest.mark.parametrize("said,asks", [("", True), ("a chrome profile", True), ("Work", False)])
+async def test_open_a_chrome_profile_asks_which_one(desk, monkeypatch, said, asks):
+    home = Profile("Default", "Home", "Nadia", "Home")
+    monkeypatch.setattr(web, "profiles", lambda: [WORK, home])
+    desk.settings.values["HANDS_PROFILES"] = "Work | Home"
+    job = desk.do("Open a Chrome profile.", ("open_chrome_profile", {"profile": said} if said else {}))
+    if asks:
+        await until(lambda: desk.asking)
+        assert last(desk, "ask")["options"] == ["Work", "Home"]
+        desk.begin("the first one")
+    await job
+    assert last(desk, "result")["text"] == "Your Work profile is open"
+
+
+@pytest.mark.theirs_may_change
 async def test_closing_the_users_own_window_is_their_choice(desk):
-    job = desk.begin_calls("close that chrome tab too", [("window", {"move": "close", "name": "chrome"})])
+    job = desk.do("close that chrome tab too", ("window", {"move": "close", "name": "chrome"}))
     await until(lambda: desk.asking)
     assert "2 tabs" in last(desk, "ask")["q"]
     desk.begin("only this tab")
-    await job.task
+    await job
     assert desk.tabs[desk.theirs.id] == ["mail.google.com/mail"] and desk.theirs.id in desk.desktop.open
 
 
@@ -284,29 +425,13 @@ async def test_an_app_that_was_open_before_is_not_closed(desk, monkeypatch):
     assert editor.id in desk.desktop.open
 
 
-async def test_the_new_page_goes_to_the_side_not_the_old_one(desk):
-    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
-    old = mine(desk)[0]
-    await desk.begin_calls("On the right side, open another tab and search milk", [
-        ("window", {"move": "right"}), ("shortcut", {"what": "new_tab"}), ("search", {"query": "milk", "another": "yes"})]).task
-    new = next(i for i in mine(desk) if i != old)
-    assert (new, "right") in desk.placed and old not in [wid for wid, _ in desk.placed]
-
-
-async def test_put_it_left_and_open_mail_keeps_its_order(desk):
-    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
-    old = mine(desk)[0]
-    await desk.begin_calls("put it on the left and open github", [("window", {"move": "left"}), ("open_website", {"site": "github"})]).task
-    assert desk.placed == [(old, "left")]
-
-
 @pytest.mark.parametrize("name,title,same", [
     ("Only King Moves - YouTube - Audio playing - Google Chrome", "Only King Moves - YouTube - Google Chrome", True),
     ("(1) Hits - YouTube - Audio playing - Google Chrome", "Hits - YouTube - Google Chrome", True), ("Hits - YouTube - Google Chrome - Nadia", "(3) Hits - YouTube - Google Chrome", True),
     ("Mail - Google Chrome", "Hits - Google Chrome", False), ("", "Hits", False), ("Hits", "", False),
 ])
 def test_chrome_adds_words_to_its_name(name, title, same):
-    from munchi.eyes import same_title
+    from munchi.words import same_title
 
     assert same_title(name, title) is same
 
@@ -328,7 +453,7 @@ def tube(desk, monkeypatch):
 async def test_the_second_video_of_the_search_plays_in_the_same_window(tube, call):
     await tube.begin_calls("search youtube for coke studio", [("search", {"query": "coke studio", "where": "youtube"})]).task
     await tube.begin_calls("play the second video", [call]).task
-    assert last(tube, "result")["text"] == "Playing coke studio number 2" and len(mine(tube)) == 1
+    assert last(tube, "result")["text"] == "Playing coke studio number 2" and len(tabs_open(tube)) == 1
 
 
 async def test_the_first_video_may_be_playing_already(tube):
@@ -341,3 +466,15 @@ async def test_opening_youtube_and_clicking_for_a_song_becomes_playing_it(tube):
     await tube.begin_calls("on the right side open another tab and play a YouTube song", [
         ("open_website", {"site": "youtube", "another": "yes"}), ("window", {"move": "right"}), ("operate", {"goal": "Play a YouTube song"})]).task
     assert last(tube, "result")["ok"] and "coke studio" in last(tube, "result")["text"] and tube.placed[-1] == (mine(tube)[0], "right")
+
+
+async def test_reopens_a_tab_that_was_closed(desk):
+    await desk.do("open github", ("open_website", {"site": "github"}))
+    await desk.do("search tea", SEARCH("tea"))
+    await desk.do("close github", ("window", {"move": "close", "name": "github"}))
+    await desk.do("open it again", ("open_again", {}))
+    assert tabs_open(desk) == ["Tea Google.Com", "Github.Com"]
+    await desk.do("close github", ("window", {"move": "close", "name": "github"}))
+    await desk.do("search milk", SEARCH("milk"))
+    await desk.do("open the github page again", ("open_again", {"what": "the github page"}))
+    assert tabs_open(desk) == ["Milk Google.Com", "Github.Com"]

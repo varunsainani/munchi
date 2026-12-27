@@ -13,10 +13,10 @@ from .. import screen
 from ..config import save_value
 from ..desktop import Window, launch
 from ..profiles import Profile, closest, matching, may_work_in, profiles
-from ..recent import KIND_WORDS, Thing
+from ..recent import KIND_WORDS, PAGES, Thing
 from .system import players, tell_player
 from .core import QUIET, WEB, Failed, action, choice, text
-from .pages import NeedsHuman, close_ours, close_tab, is_users_own, loaded, same_site, site_of
+from .pages import NeedsHuman, close_page, close_tab, is_users_own, loaded, page_title, same_site, show_tab, site_of
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com", "gmail": "https://mail.google.com",
@@ -93,27 +93,90 @@ def ours(ctx, url: str, chosen: Profile | None, blank: bool = True) -> Thing | N
 
 
 async def show_page(ctx, url: str, chosen: Profile | None, another: str = "no") -> tuple[Window, Profile | None]:
-    """Opens a page in a window of its own. An earlier page of the same site makes room for it and hands over its side of the screen."""
+    """Opens a page as a tab in Munchi's Chrome window. An earlier page of the same site makes room for it, unless another one is wanted."""
     old = ours(ctx, url, chosen)
-    if old and another == "yes" and not old.details.get("blank"):
+    if old and another != "no" and not old.details.get("blank"):
         old = None
-    window, chosen = await _new_page(ctx, url, chosen)
-    if old and old.window != window.id:
-        if place := old.details.get("place"):
+    home = _home(ctx, chosen) if another != "window" else None
+    window = await _new_tab(ctx, home, chosen, url) if home else None
+    if window is None:
+        window, chosen = await _new_page(ctx, url, chosen)
+        ctx.recent.beside = another == "window"
+    if old:
+        place = old.details.get("place", "")
+        if old.window != window.id and place:
             ctx.desktop.tile(window.id, place) if place in ("left", "right") else ctx.desktop.maximise(window.id)
-        if await close_ours(ctx, old.window):
-            ctx.recent.forget(old.window)
+            ctx.recent.place = place
+        await close_page(ctx, old)
+        ctx.recent.drop(old)
         ctx.desktop.activate(window.id)
-        ctx.recent.place = place or ""
-    return window, chosen
+    return _now(ctx, window), chosen
 
 
-async def open_blank(ctx, profile: str = "") -> str:
-    """An empty Chrome window. The next page goes into its place."""
+def _home(ctx, chosen: Profile | None) -> int:
+    """The Chrome window Munchi opened in this profile. The user's own windows are never used."""
+    open_now = {w.id for w in ctx.desktop.windows() if is_users_own(w)}
+    return next((t.window for t in ctx.recent.things if chosen and t.kind in PAGES and t.window in open_now and t.details.get("profile") == chosen.label), 0)
+
+
+TABS = asyncio.Lock()  # two pages at once would be counted wrongly
+
+
+async def _new_tab(ctx, wid: int, chosen: Profile, url: str = "") -> Window | None:
+    """A new tab in that window. None if it didn't arrive there."""
+    async with TABS:
+        window = next(w for w in ctx.desktop.windows() if w.id == wid)
+        before = len((await asyncio.to_thread(screen.tab_names, window.pid, window.title))[0])
+        ctx.desktop.activate(wid)
+        try:
+            await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == wid, "Chrome", 2)
+            if not before:
+                return None
+            if url:  # Chrome puts it into the window that was used last
+                launch("google-chrome", f"--profile-directory={chosen.folder}", url)
+            else:
+                ctx.desktop.keys("ctrl+t")
+            for _ in range(50):
+                await ctx.sleep(0.08)
+                window = _now(ctx, window)
+                if len((await asyncio.to_thread(screen.tab_names, window.pid, window.title))[0]) > before:
+                    break
+            else:
+                return None
+        except Failed:
+            return None
+    if url:
+        await loaded(ctx, wid, url, site_of(url))
+    return _now(ctx, window)
+
+
+def remember(ctx, kind: str, name: str, window: Window, chosen: Profile | None, **details):
+    beside, ctx.recent.beside = ctx.recent.beside, False
+    return ctx.recent.add(kind, name, window.id, profile=chosen.label if chosen else "", title=page_title(window), beside=beside, **details)
+
+
+async def own_window(ctx, page: Thing) -> Window:
+    """Moves one of several tabs into a window of its own, so it can stand on one side of the screen."""
+    chosen = next((p for p in profiles() if p.label == page.details.get("profile")), None)
+    window, chosen = await _new_page(ctx, page.details["url"], chosen)
+    await close_page(ctx, page)
+    page.window = window.id
+    ctx.recent.things.appendleft(page)
+    return window
+
+
+async def open_blank(ctx, profile: str = "", tab: bool = False) -> bool:
+    """Chrome, ready for the next page. With `tab`, a new tab if Munchi's window is open. True if it was only brought forward."""
     chosen = await pick_profile(ctx, usual(ctx, profile)) if usual(ctx, profile) else None
-    window = await open_in_profile(ctx, chosen) if chosen else await ctx.browser.show(ctx, "https://www.google.com/", fresh=True)
-    ctx.recent.add("site", "Chrome", window.id, profile=chosen.label if chosen else "", blank=True)
-    return chosen.label if chosen else ""
+    home = _home(ctx, chosen)
+    if home and not tab:
+        ctx.desktop.activate(home)
+        return True
+    window = await _new_tab(ctx, home, chosen) if home else None
+    if window is None:
+        window = await open_in_profile(ctx, chosen) if chosen else await ctx.browser.show(ctx, "https://www.google.com/", fresh=True)
+    remember(ctx, "site", "New tab", window, chosen, url="chrome://newtab", blank=True)
+    return False
 
 
 async def _new_page(ctx, url: str, chosen: Profile | None) -> tuple[Window, Profile | None]:
@@ -181,7 +244,9 @@ def allowed_names(ctx) -> list[str]:
 
 
 OWN = r"(?:your|munchi'?s?)(?: own)?(?: chrome)?(?: profile)?|own|munchi"
-ANOTHER = choice("yes", "no", about="yes only if the user says another, a second or a new tab or window", optional=True)
+ANOTHER = choice(
+    "yes", "no", "window", optional=True,
+    about="yes: they say another, a second or a new tab. window: only if they ask for a separate or new WINDOW, or for the page next to another one, on one side of the screen")
 PROFILE = text("one of the user's own Chrome profiles, only if they name one or say 'there' about it: the name as spoken", optional=True)
 
 
@@ -207,18 +272,27 @@ async def open_website(ctx, site: str, browser: str = "chrome", profile: str = "
     named, profile = bool(profile), usual(ctx, profile)
     chosen = await pick_profile(ctx, profile) if profile else None
     where = f" in your {chosen.label} profile" if chosen and named else ""
-    if another != "yes" and (there := ours(ctx, url, chosen, blank=False)):
-        ctx.desktop.activate(there.window)
-        ctx.recent.touch(there)
-        return f"{site} is in front{where}"
+    if another == "no" and (there := ours(ctx, url, chosen, blank=False)):
+        if await show_tab(ctx, there):
+            ctx.recent.touch(there)
+            return f"{site} is in front{where}"
+        ctx.recent.drop(there)  # the user closed that tab
     async with ctx.step(f"Open {site}" + (f" in {chosen.label}" if where else "")):
         window, chosen = await show_page(ctx, url, chosen, another)
-    ctx.recent.add("site", site, window.id, url=url, profile=chosen.label if chosen else "")
+    remember(ctx, "site", site, window, chosen, url=url)
     return f"{site} is open{where}"
 
 
-@action("Open one of the user's own Chrome profiles, without a website.", WEB, profile=text("the profile name as spoken"))
-async def open_chrome_profile(ctx, profile: str) -> str:
+@action(
+    "Open one of the user's own Chrome profiles in a window, without a website. Also for 'open a Chrome profile' without a name.", WEB,
+    profile=text("the profile name as spoken. Leave out if they name none", optional=True),
+)
+async def open_chrome_profile(ctx, profile: str = "") -> str:
+    if not profile or re.fullmatch(r"(?:a |my |the |one |another )?(?:google )?(?:chrome )?profiles?|chrome", profile.strip(), re.I):
+        names = [name for name in allowed_names(ctx) if name] or [p.label for p in profiles()][:5]
+        if not names:
+            raise Failed("I can't find your Chrome profiles.")
+        profile = names[await ctx.ask("Which profile?", names[:5])] if len(names) > 1 else names[0]
     chosen = await pick_profile(ctx, profile)
     async with ctx.step(f"Open {chosen.label}"):
         await open_blank(ctx, chosen.label)
@@ -237,7 +311,7 @@ async def search_site(ctx, site: str, query: str, profile: str = "", another: st
     chosen = await pick_profile(ctx, profile) if profile else None
     async with ctx.step(f"Find {query} on {site}"):
         window, chosen = await show_page(ctx, url, chosen, another)
-    ctx.recent.add("site", site, window.id, url=url, query=query, profile=chosen.label if chosen else "")
+    remember(ctx, "site", site, window, chosen, url=url, query=query)
     return f"Here is {query} on {site}" + (f", in your {chosen.label} profile" if chosen and named else "")
 
 
@@ -253,20 +327,20 @@ async def search(ctx, query: str, where: str = "google", profile: str = "", anot
     chosen = await pick_profile(ctx, profile) if profile else None
     async with ctx.step(f"Search {where.capitalize()} for {query}"):
         window, chosen = await show_page(ctx, url, chosen, another)
-    ctx.recent.add("site", f"{where} search", window.id, url=url, query=query, profile=chosen.label if chosen else "")
+    remember(ctx, "site", f"{where} search", window, chosen, url=url, query=query)
     return f"Here's what I found for {query}"
 
 
 SOME_SONG = re.compile(r"(?:(?:a|any|some|the|one|good|nice|youtube|random) )*(?:song|songs|music|video|videos|something)?", re.I)
 
 
-@action("Find a song or video on YouTube and play it. Always use this to play something, also for just 'play a song'. It opens YouTube by itself.", WEB, query=text("the song, video, singer or channel. 'song' if they name none"), profile=PROFILE)
-async def play_video(ctx, query: str, profile: str = "") -> str:
+@action("Find a song or video on YouTube and play it. Always use this to play something, also for just 'play a song'. It opens YouTube by itself.", WEB, query=text("the song, video, singer or channel. 'song' if they name none"), profile=PROFILE, another=ANOTHER)
+async def play_video(ctx, query: str, profile: str = "", another: str = "no") -> str:
     if SOME_SONG.fullmatch(query.strip()):
         query = "coke studio pakistan best songs"  # nothing was named, so something most people here enjoy
     async with ctx.step(f"Find {query} on YouTube"):
         found = await find_videos(query)
-    return await _play(ctx, found[0], query, usual(ctx, profile), [found[0][0]])
+    return await _play(ctx, found[0], query, usual(ctx, profile), [found[0][0]], another)
 
 
 NTH = re.compile(r"\b(?P<n>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|top)\s+(?:youtube\s+)?(?:video|song|one|result|clip)\b", re.I)
@@ -306,16 +380,16 @@ async def play_more(ctx, which: str, profile: str = "") -> str:
     return await _play(ctx, video, query, usual(ctx, profile) or last.details.get("profile", ""), seen)
 
 
-async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: list[str]) -> str:
+async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: list[str], another: str = "no") -> str:
     key, title = video
     url = f"https://www.youtube.com/watch?v={key}"
     before = ctx.recent.last("video", windows=ctx.open_windows())
     chosen = await pick_profile(ctx, profile) if profile else None
     async with ctx.step(f"Open it in {chosen.label}" if chosen else "Press play"):
-        window, chosen = await show_page(ctx, url, chosen)
-        if before and before.window != window.id:
-            await close_ours(ctx, before.window)  # two songs at once help nobody
-        ctx.recent.add("video", title, window.id, url=url, video=key, query=query, seen=seen, profile=chosen.label if chosen else "")
+        window, chosen = await show_page(ctx, url, chosen, another)
+        if before and before.window and before in ctx.recent.things:
+            await close_page(ctx, before)  # two songs at once help nobody
+        remember(ctx, "video", title, window, chosen, url=url, video=key, query=query, seen=seen)
         await really_playing(ctx, title, window.pid)
     return f"Playing {title[:60]}"
 
@@ -326,11 +400,11 @@ async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: lis
 )
 async def open_again(ctx, what: str = "", profile: str = "") -> str:
     kinds = next((kind for kind, words in KIND_WORDS.items() if what.lower().removeprefix("the ") in words), None)
-    last = ctx.recent.last(*([kinds] if kinds else ["video", "site", "app", "file", "document"]))
+    last = (ctx.recent.named(what) if what and not kinds else None) or ctx.recent.last(*([kinds] if kinds else ["video", "site", "app", "file", "document"]))
     if not last:
         raise Failed("I haven't opened anything yet.")
     if last.window in ctx.open_windows() and not profile:  # it was never closed, so bring it back
-        ctx.desktop.activate(last.window)
+        await show_tab(ctx, last)
         if last.kind == "video" and (paused := [p for p in players() if p.name == ctx.last_player and not p.playing]):
             tell_player(paused[0], "Play")
         return f"{last.name[:60]} is in front again"
@@ -347,8 +421,8 @@ async def open_again(ctx, what: str = "", profile: str = "") -> str:
     where = usual(ctx, profile) or last.details.get("profile", "")
     chosen = await pick_profile(ctx, where) if where else None
     async with ctx.step(f"Open {last.name}"):
-        window = await open_in_profile(ctx, chosen, last.details["url"]) if chosen else await ctx.browser.show(ctx, last.details["url"])
-    ctx.recent.add("site", last.name, window.id, **{**last.details, "profile": chosen.label if chosen else ""})
+        window, chosen = await show_page(ctx, last.details["url"], chosen)
+    remember(ctx, "site", last.name, window, chosen, **{k: v for k, v in last.details.items() if k not in ("profile", "title", "place")})
     return f"{last.name} is open" + (f" in your {chosen.label} profile" if chosen else "")
 
 
