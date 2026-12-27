@@ -1,0 +1,82 @@
+# Munchi
+
+Speak into your phone, and your Linux laptop does the task.
+
+A *munshi* is the trusted clerk who writes your letters and keeps your ledger. Munchi is that clerk as a wrist band: no screen, just a button and a microphone. The band is not built yet, so an Android phone takes its place in this prototype.
+
+```
+Phone (later: band)  ->  relay on the internet  ->  laptop
+      your voice          sees only sealed bytes     understands it and does it
+```
+
+The phone and the laptop can be on different networks. A USB cable also works, with no network between them at all.
+
+## What you can say
+
+| | |
+|---|---|
+| Settings | "Open settings and change my desktop theme", "set the volume to 50 percent", "turn on do not disturb", "change my wallpaper" |
+| Apps and windows | "Open the calculator", "move files to the left side", "close this window", "open my resume file", "take a screenshot" |
+| Web | "Play lofi music on YouTube", "search Google for Karachi weather", "open Wikipedia" |
+| Messages | "Send a WhatsApp message to Rafay saying we are getting late", "send an email to Sara saying I will be ten minutes late" |
+| Day to day | "Set an alarm for six thirty AM", "add two thousand rupees udhaar for Ali", "who owes me money", "what did I do today" |
+| Control | "Stop", "undo that", "try again" |
+
+These run at once, without an internet brain. With a free Gemini key, Munchi also understands harder requests and can write letters and emails.
+
+## How it stays safe
+
+- **Only your voice.** Munchi learns your voice in five sentences and ignores everyone else.
+- **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can't run commands of its own, delete files, pay, or touch passwords.
+- **Wait, ask, or stop.** Two people called Rafay means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
+- **You can always stop it.** Tap the button, say "stop", or move the mouse.
+- **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
+- **Private.** Speech is recognised on the laptop. With a Gemini key, the text of harder commands is sent to Google.
+
+## Set it up
+
+You need Ubuntu 24.04 with "Ubuntu on Xorg", Google Chrome, `xdotool` and `ffmpeg`.
+
+```bash
+./setup.sh        # packages, speech models and the munchi command
+munchi            # start it
+munchi check      # see what is ready
+```
+
+Build the app with `cd android && ./gradlew assembleDebug`, install it on the phone, then pair:
+
+```bash
+munchi phone      # phone plugged in by USB, with USB debugging on
+munchi pair       # or show a QR code to scan
+```
+
+### Optional parts
+
+Everything goes in `~/.config/munchi/munchi.env`, which stays on your laptop.
+
+| Part | What it needs |
+|---|---|
+| Any network | A free Cloudflare account. Run `cd relay && npm install && npx wrangler login && npm run deploy`, then set `RELAY_URL=wss://...` |
+| Harder commands | `GEMINI_API_KEY`, and `GROQ_API_KEY` as a backup |
+| WhatsApp | A Meta developer app with its test number: `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. The person must message that number first, then Munchi can write to them for 24 hours |
+| Email | `GMAIL_ADDRESS` and a 16 letter app password in `GMAIL_APP_PASSWORD` |
+| People | `munchi contact "Rafay Khan" --whatsapp 923001234567 --email rafay@example.com` |
+
+## Inside
+
+| Folder | What it is |
+|---|---|
+| `android` | The phone app, in Kotlin and Compose |
+| `laptop` | The laptop program and the bar on screen, in Python and GTK |
+| `relay` | The small relay, a Cloudflare Worker |
+
+```bash
+cd laptop && .venv/bin/python -m pytest      # laptop
+cd android && ./gradlew testDebugUnitTest    # phone
+```
+
+## Built with
+
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (speech to text), [VoxLock](https://github.com/arbazsiddiqui/voxlock) (removes other voices) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) (checks who is speaking). [Playwright](https://playwright.dev) drives Chrome. The typefaces are Rozha One and Anek Latin, under the Open Font License.
+
+Not ready yet: Urdu, the band itself, and calendar events.

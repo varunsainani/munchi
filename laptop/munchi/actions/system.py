@@ -225,7 +225,7 @@ async def tell(ctx, what: str) -> str:
         return f"It's {now:%A, %d %B %Y}"
     for supply in Path("/sys/class/power_supply").glob("BAT*"):
         level, state = (supply / "capacity").read_text().strip(), (supply / "status").read_text().strip().lower()
-        return f"Battery is at {level}% and {'charging' if state == 'charging' else 'full' if state == 'full' else 'not charging'}"
+        return "Battery is full" if state == "full" else f"Battery is at {level}% and {'charging' if state == 'charging' else 'not charging'}"
     raise Failed("I can't find a battery on this laptop.")
 
 

@@ -1,0 +1,2 @@
+[console_scripts]
+munchi = munchi.__main__:main

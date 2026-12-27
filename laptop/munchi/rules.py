@@ -52,6 +52,8 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
                     f"Is “{body[split.start():].strip(' ,.')}” part of the message?",
                     [("No, it's another task", [(name, short), *rest]), ("Yes, send it all", [(name, args)])])
         return [(name, args)]
+    if typed := re.match(r"type (?:in |the words? )?(.+)$", tidy(text, " "), re.I | re.S):
+        return [("type_text", {"words": typed[1]})]  # exactly as said, with its full stop
     if whole := _one(said):
         return [whole]
     parts = [p for p in NEXT_TASK.split(said) if p.strip()]
@@ -122,16 +124,21 @@ def _who_and_what(rest: str, people: list[str]) -> tuple[str, str]:
 
 
 def _one(said: str) -> Call | None:
-    low = digits(re.sub(r"\bper cent\b|%", " percent", said.lower()))
-    low = re.sub(r"\s+", " ", low).strip(" .,!?")
+    plain = re.sub(r"\s+", " ", re.sub(r"\bper cent\b|%", " percent", said.lower())).strip(" .,!?")
+    low = re.sub(r"\s+", " ", digits(plain)).strip()
     for pattern, build in RULES:
         if found := re.fullmatch(pattern, low):
             call = build(found)
+            if call and call[1].keys() & FREE_TEXT and (as_said := re.fullmatch(pattern, plain)):
+                call = build(as_said) or call  # "One Direction" must not become "1 Direction"
             if call:
                 # Keep the user's own capitals and spelling for free text.
                 name, args = call
                 return name, {k: _as_said(v, said) if isinstance(v, str) else v for k, v in args.items()}
     return None
+
+
+FREE_TEXT = {"name", "query", "site", "about"}
 
 
 def _as_said(value: str, said: str) -> str:

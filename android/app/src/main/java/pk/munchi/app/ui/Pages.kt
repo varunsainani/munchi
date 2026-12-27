@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -48,7 +53,7 @@ import pk.munchi.app.Past
 
 @Composable
 private fun Paper(title: String, close: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().background(Cotton).weave(Madder).systemBarsPadding().padding(horizontal = 24.dp)) {
+    Column(Modifier.fillMaxSize().background(Cotton).weave(Madder).safeDrawingPadding().padding(horizontal = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = Type.page, color = Madder, modifier = Modifier.weight(1f))
             Box(
@@ -97,7 +102,14 @@ fun SettingsPage(model: MunchiModel, close: () -> Unit) = Paper("Settings", clos
             BasicTextField(
                 typed, { typed = it }, singleLine = true, textStyle = Type.body.copy(color = Ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Marigold.copy(alpha = 0.22f)).padding(16.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Marigold.copy(alpha = 0.22f))
+                    .onPreviewKeyEvent {
+                        // Swallow the whole key press, or its second half would press the mic button behind this page.
+                        val enter = it.key == Key.Enter || it.key == Key.NumPadEnter
+                        if (enter && it.type == KeyEventType.KeyUp) send()
+                        enter
+                    }
+                    .padding(16.dp),
                 decorationBox = { field -> if (typed.isEmpty()) Text("Open the calculator", style = Type.body, color = Ink.copy(alpha = 0.62f)); field() },
             )
             Spacer(Modifier.width(10.dp))

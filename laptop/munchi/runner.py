@@ -89,6 +89,17 @@ class Context:
                 self.note(f"Still waiting for {what}")
             await asyncio.sleep(0.12)
 
+    async def settle(self, window: int, what: str, seconds: float = 20) -> None:
+        """Waits until an app really answers, not just until its window is visible."""
+        until, calm = time.monotonic() + seconds, 0
+        while calm < 3:
+            if time.monotonic() > until:
+                raise Failed(f"{what} opened, but it isn't answering.")
+            began = time.monotonic()
+            answered = await asyncio.to_thread(self.desktop.answers, window)
+            calm = calm + 1 if answered and time.monotonic() - began < 0.1 else 0
+            await asyncio.sleep(0.12)
+
     async def send_once(self, send: Callable[[], Awaitable]):
         """Retries only when it is certain that nothing was sent."""
         for attempt in range(3):
@@ -147,7 +158,7 @@ class Runner:
         self.changes: deque = deque(maxlen=UNDO_LIMIT)
         self.step_numbers = itertools.count(1)
         self._job: asyncio.Task | None = None
-        self._question: tuple[int, list[str], asyncio.Future] | None = None
+        self._question: tuple[int, list[str], asyncio.Future, str] | None = None
         self._question_ids = itertools.count(1)
         self._last: tuple[str, object] | None = None
 
@@ -187,7 +198,7 @@ class Runner:
 
     async def ask(self, question: str, options: list[str]) -> int:
         number, answer = next(self._question_ids), asyncio.get_running_loop().create_future()
-        self._question = (number, options, answer)
+        self._question = (number, options, answer, question)
         self.emit({"t": "ask", "id": number, "q": question, "options": options})
         try:
             return await asyncio.wait_for(answer, ASK_SECONDS)
@@ -202,11 +213,11 @@ class Runner:
             self._question[2].set_result(picked)
 
     def answer_by_voice(self, words: str) -> None:
-        number, options, _ = self._question
+        number, options, _, question = self._question
         picked = which_option(words, options)
         if picked is None:
+            self.emit({"t": "ask", "id": number, "q": question, "options": options})
             self.emit({"t": "note", "text": "Tap one, or say its number"})
-            self.emit({"t": "ask", "id": number, "q": "Which one?", "options": options})
         else:
             self.answer(number, picked)
 

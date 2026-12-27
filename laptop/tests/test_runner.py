@@ -93,6 +93,16 @@ async def test_two_rafays_means_it_asks(munchi, meta, reply, number):
     assert [m["to"] for m in meta.sent] == [number]
 
 
+async def test_unclear_answer_asks_the_same_question_again(munchi, meta):
+    job = munchi.begin("send a message to Rafay saying hi")
+    await until(lambda: munchi.asking)
+    munchi.begin("banana")
+    assert last(munchi, "ask")["q"] == "Which Rafay?" and munchi.asking and meta.sent == []
+    munchi.begin("first")
+    await job
+    assert [m["to"] for m in meta.sent] == ["923001111111"]
+
+
 async def test_full_name_needs_no_question(munchi, meta):
     await munchi.begin("send a message to Rafay Ahmed saying hi")
     assert last(munchi, "ask") is None and [m["to"] for m in meta.sent] == ["923002222222"]

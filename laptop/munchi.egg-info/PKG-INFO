@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: munchi
+Version: 0.1.0
+Summary: Speak into your phone or band, and your Linux laptop does the task
+Requires-Python: >=3.11
+Requires-Dist: cryptography>=43
+Requires-Dist: httpx>=0.27
+Requires-Dist: numpy>=1.26
+Requires-Dist: playwright>=1.48
+Requires-Dist: python-xlib>=0.33
+Requires-Dist: qrcode>=7.4
+Requires-Dist: rapidfuzz>=3.9
+Requires-Dist: sherpa-onnx>=1.12
+Requires-Dist: websockets>=14
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.24; extra == "dev"

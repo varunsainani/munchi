@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,11 +28,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -120,7 +119,7 @@ private fun rememberMicGate(onReady: () -> Unit): () -> Unit {
 @Composable
 private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
     val tap = rememberMicGate { model.tap() }
-    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().stitched(dye.thread, 12.dp, 30.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp)) {
         val band = min(maxWidth * 0.8f, maxHeight * 0.4f)
         Column(Modifier.fillMaxSize().padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(30.dp))
@@ -176,7 +175,7 @@ private val IDEAS = listOf(
 
 @Composable
 private fun Below(model: MunchiModel, dye: Dye) {
-    AnimatedContent(model.mood, transitionSpec = { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(120)) }, label = "below") { mood ->
+    AnimatedContent(model.mood, transitionSpec = { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) }, label = "below") { mood ->
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -259,7 +258,7 @@ private fun Knots(model: MunchiModel, dye: Dye) {
 private fun CardSlip(model: MunchiModel) {
     val card = model.card ?: return
     Chit(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${if (card.app == "email") "Email" else "WhatsApp"} to ${card.to}", style = Type.firm, color = Madder)
             if (card.subject.isNotEmpty()) Text(card.subject, style = Type.firm, color = Ink)
             Text(card.message, style = Type.body, color = Ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
@@ -297,7 +296,7 @@ private fun PairPage(model: MunchiModel, dye: Dye) {
         if (result.contents != null && !model.pair(result.contents)) problem = "That isn't a Munchi code. Run “munchi pair” on the laptop."
     }
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 36.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(0.5f))
@@ -342,7 +341,7 @@ private fun LearnPage(model: MunchiModel, dye: Dye) {
     val done = model.learned ?: return
     val tap = rememberMicGate { model.tapLearning() }
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 34.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(34.dp))
@@ -352,7 +351,8 @@ private fun LearnPage(model: MunchiModel, dye: Dye) {
         Text("“${SENTENCES[done.coerceAtMost(SENTENCES.lastIndex)]}”", style = Type.loud, color = dye.words, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
         Text("${done + 1} of ${SENTENCES.size}", style = Type.firm, color = dye.words)
-        if (model.note.isNotEmpty()) Text(model.note, style = Type.body, color = dye.words, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(model.note, style = Type.body, color = dye.words, textAlign = TextAlign.Center, minLines = 2)
         Spacer(Modifier.weight(1f))
         Band(model.mood, model.micOn, model.level, dye, 240.dp, if (model.micOn) "I'm done reading" else "Start reading", tap)
         Text(if (model.micOn) "Tap when you've read it" else "Tap, then read it aloud", style = Type.body, color = dye.words)

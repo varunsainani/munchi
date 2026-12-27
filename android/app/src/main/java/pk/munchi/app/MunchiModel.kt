@@ -101,7 +101,8 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         val key = runCatching { Base64.decode(link.getQueryParameter("k"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP) }.getOrNull()
         if (key?.size != 32) return false
         val relay = link.getQueryParameter("r").orEmpty()
-        if (relay.isNotEmpty() && !relay.startsWith("wss://")) return false
+        val testing = BuildConfig.DEBUG && relay.startsWith("ws://127.0.0.1:")
+        if (relay.isNotEmpty() && !relay.startsWith("wss://") && !testing) return false
         val pairing = Pairing(key, relay)
         app.saved.pairing = pairing
         paired = true

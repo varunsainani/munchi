@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import subprocess
 import threading
 import time
@@ -147,6 +148,35 @@ class Desktop:
     def show_desktop(self, on: bool = True) -> None:
         with self._lock:
             self._tell(self._root, "_NET_SHOWING_DESKTOP", int(on))
+
+    def answers(self, wid: int, patience: float = 0.4) -> bool:
+        """Pings an app. A window can be visible long before the app behind it is ready."""
+        line = display.Display()
+        try:
+            root, ping = line.screen().root, line.intern_atom("_NET_WM_PING")
+            window = line.create_resource_object("window", wid)
+            try:
+                if ping not in window.get_wm_protocols():
+                    return True  # this app can't be asked, so don't hold things up
+            except XError:
+                return False
+            root.change_attributes(event_mask=X.SubstructureNotifyMask)
+            stamp = int(time.monotonic() * 1000) & 0x7FFFFFFF
+            window.send_event(event.ClientMessage(
+                window=window, client_type=line.intern_atom("WM_PROTOCOLS"), data=(32, [ping, stamp, wid, 0, 0])))
+            line.flush()
+            until = time.monotonic() + patience
+            while (left := until - time.monotonic()) > 0:
+                if not line.pending_events():
+                    select.select([line], [], [], left)
+                    if not line.pending_events():
+                        continue
+                got = line.next_event()
+                if got.type == X.ClientMessage and list(got.data[1][:3]) == [ping, stamp, wid]:
+                    return True
+            return False
+        finally:
+            line.close()
 
     def pointer(self) -> tuple[int, int]:
         with self._lock:

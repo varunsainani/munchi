@@ -103,7 +103,9 @@ async def write_document(ctx, title: str, body: str) -> str:
         target.write_text(DOCUMENT.format(title=html.escape(title), body=paragraphs), encoding="utf-8")
     async with ctx.step("Open it in Writer"):
         launch("libreoffice", "--writer", str(target))
-        await ctx.wait_until(lambda: any(target.stem.lower() in w.title.lower() for w in ctx.desktop.windows()), "Writer to open", 60)
+        opened = lambda: [w for w in ctx.desktop.windows() if target.stem.lower() in w.title.lower()]  # noqa: E731
+        await ctx.wait_until(opened, "Writer to open", 60)
+        await ctx.settle(opened()[0].id, "Writer")
     return f"“{title}” is ready"
 
 

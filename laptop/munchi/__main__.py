@@ -28,7 +28,7 @@ def main() -> None:
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
     parser.add_argument("--whatsapp", default="", help="with contact: number with country code, such as 923001234567")
     parser.add_argument("--email", default="", help="with contact: email address")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()

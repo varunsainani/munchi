@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
@@ -74,6 +75,7 @@ async def bring_up(ctx, app: Gio.DesktopAppInfo) -> None:
         lambda: windows_of(ctx, app) or {w.id for w in ctx.desktop.windows()} - before, f"{app.get_name()} to open", 40)
     fresh = windows_of(ctx, app) or [w for w in ctx.desktop.windows() if w.id not in before]
     ctx.desktop.activate(fresh[0].id)
+    await ctx.settle(fresh[0].id, app.get_name())
 
 
 @action("Open an app on the laptop, such as Files, Calculator or VS Code. Not for websites.", name=text("the app name"))
@@ -146,8 +148,20 @@ async def type_text(ctx, words: str) -> str:
     if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", active.app):
         raise Failed("I don't type into the terminal.")
     async with ctx.step("Type it"):
-        ctx.desktop.type(words)
+        await ctx.settle(active.id, "The app")
+        # A few words at a time, so a pop-up can't swallow the rest unnoticed.
+        for piece in re.findall(r"\S+\s*(?:\S+\s*){0,3}", words):
+            _still_in_front(ctx, active)
+            await asyncio.to_thread(ctx.desktop.type, piece)
+        await ctx.sleep(0.15)
+        _still_in_front(ctx, active)
     return "Typed"
+
+
+def _still_in_front(ctx, window) -> None:
+    now = ctx.desktop.active()
+    if not now or now.id != window.id:
+        raise Failed("Another window popped up while I was typing, so I stopped. Check the text.")
 
 
 SHORTCUTS = {
@@ -203,7 +217,11 @@ async def open_file(ctx, name: str) -> str:
     if len(close) > 1:
         path = close[await ctx.ask("Which one?", [f"{p.name} ({p.parent.name})" for p in close])]
     async with ctx.step(f"Open {path.name}"):
-        before = {w.id for w in ctx.desktop.windows()} | {(w.id, w.title) for w in ctx.desktop.windows()}
+        shown = [w for w in ctx.desktop.windows() if path.stem.lower() in w.title.lower()]
+        if shown and path.is_file():
+            ctx.desktop.activate(shown[0].id)
+            return f"{path.name} was already open"
+        before = {(w.id, w.title) for w in ctx.desktop.windows()}
         launch("xdg-open", str(path))
         await ctx.wait_until(
             lambda: any((w.id, w.title) not in before for w in ctx.desktop.windows()), f"{path.name} to open", 40)
