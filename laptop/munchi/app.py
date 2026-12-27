@@ -67,7 +67,7 @@ class Munchi:
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
-        self.live = LiveEar(self.settings, [*names, *ALWAYS_LISTEN_FOR], self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.recent.for_brain("it"))
+        self.live = LiveEar(self.settings, [*names, *ALWAYS_LISTEN_FOR], self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.situation("it"))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
@@ -226,7 +226,7 @@ class Munchi:
     async def _report(self, job, calls: list[tuple[str, str, dict]]) -> None:
         await asyncio.wait([job.task])
         for number, name, _ in calls:
-            await self.live.reply(number, name, {"result" if job.ok else "error": job.result or "stopped"})
+            await self.live.reply(number, name, {"result" if job.ok else "error": job.result or "stopped", "windows": self.runner.windows_now().strip()})
 
     def _stop_listening(self) -> None:
         self.listening = False

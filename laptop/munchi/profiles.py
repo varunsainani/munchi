@@ -64,6 +64,12 @@ def matching(said: str, known: list[Profile]) -> list[Profile]:
     return found or inside  # "my Varun" is sometimes heard as one word, like "Navaran"
 
 
+def seen_in(buttons: list[str], known: list[Profile]) -> list[Profile]:
+    """Whose window it is, told from the profile button in Chrome's toolbar. Several if they share a name."""
+    names = {b.strip().lower() for b in buttons}
+    return [p for p in known if {p.name.lower(), p.person.lower(), p.label.lower()} & names - {""}]
+
+
 def may_work_in(allowed: str, label: str) -> bool:
     """Whether Munchi may press things in this profile. The user lists the allowed ones, separated by |."""
     return any(label.lower() == one.strip().lower() for one in allowed.split("|") if one.strip())

@@ -141,6 +141,9 @@ class Context:
     def recent(self) -> Recent:
         return self._runner.recent
 
+    def windows_now(self) -> str:
+        return self._runner.windows_now()
+
     def open_windows(self) -> set[int]:
         return {w.id for w in self.desktop.windows()} if self.desktop else set()
 
@@ -379,8 +382,25 @@ class Runner:
 
         return all(app_scores(args["name"])[0][0] >= 78 for name, args in calls if name == "open_app")
 
+    def windows_now(self) -> str:
+        """The open windows in a few words, so "that tab" and "the one on the left" have a meaning."""
+        try:
+            windows, front = (self.desktop.windows(), self.desktop.active()) if self.desktop else ([], None)
+        except Exception:
+            return ""
+        lines = []
+        for w in [w for w in windows if w.title and w.app][:8]:
+            thing = next((t for t in self.recent.things if t.window == w.id and not t.details.get("was_open")), None)
+            facts = ["opened by Munchi" if thing else "the user's own", *([f"on the {thing.details['place']}"] if thing and thing.details.get("place") in ("left", "right") else []),
+                     *(["in front"] if front and front.id == w.id else [])]
+            lines.append(f"- “{w.title[:70]}” ({w.app.split()[-1]}, {', '.join(facts)})")
+        return "\n\nWindows open now:\n" + "\n".join(lines) if lines else ""
+
+    def situation(self, words: str) -> str:
+        return self.recent.for_brain(words) + self.windows_now()
+
     async def _ask_brain(self, job: Job, audio=None) -> list[tuple[str, dict]]:
-        calls = await self.brain.think(job.words, audio, self.recent.for_brain(job.words))
+        calls = await self.brain.think(job.words, audio, self.situation(job.words))
         return self._checked(calls, job.words)
 
     def _checked(self, calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:

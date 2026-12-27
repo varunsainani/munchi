@@ -24,6 +24,8 @@ GEMINI_API_KEY=
 GEMINI_MODELS=gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite
 # A sharper ear: the recording of each command goes to Groq or Google. "no" keeps all sound on the laptop
 HEAR_ONLINE=yes
+# "what do you see?" sends a picture of the screen to Google. "no" keeps it to the words of the window in front
+SEE_SCREEN=yes
 # "yes" also sends the recording of hard commands, which helps with names
 SEND_VOICE_TO_BRAIN=no
 # Backup brain: free key from https://console.groq.com/keys

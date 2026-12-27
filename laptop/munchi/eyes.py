@@ -86,16 +86,16 @@ def _pages(frame) -> list:
     return found
 
 
-def tabs(pid: int, title: str) -> tuple[int, str]:
-    """How many tabs a Chrome window has, and the address it shows. (0, "") if it can't be told for sure."""
+def tabs(pid: int, title: str) -> tuple[int, str, list[str]]:
+    """How many tabs a Chrome window has, the address it shows, and the names of its toolbar buttons, one of which is the profile."""
     with _LOCK:
         _start()
         frame = _frame(pid, title)
         try:
             name = (frame.get_name() or "") if frame else ""
             if not name or not (name == title or title.startswith(name) or name.startswith(title)):
-                return 0, ""
-            queue, found, address, count = deque([frame]), 0, "", 0
+                return 0, "", []
+            queue, found, address, count, buttons = deque([frame]), 0, "", 0, []
             while queue and count < 3000:
                 node = queue.popleft()
                 count += 1
@@ -103,12 +103,14 @@ def tabs(pid: int, title: str) -> tuple[int, str]:
                 if role.startswith("document"):
                     continue
                 found += role == "page tab"
+                if role in ("push button", "button") and not (node.get_description() or "") and (node.get_name() or ""):
+                    buttons.append(node.get_name()[:60])
                 if role in ("entry", "text") and not address:
                     address = _text(node).strip()
                 queue += [c for c in (node.get_child_at_index(i) for i in range(min(node.get_child_count(), 300))) if c]
-            return found, address
+            return found, address, buttons[:60]
         except GLib.Error:
-            return 0, ""
+            return 0, "", []
 
 
 def _label(node, name: str) -> str:
@@ -219,7 +221,7 @@ def serve() -> None:
                 kept.pop(turn - 4, None)
                 answer = {"items": [[i.kind, i.name, i.box, i.value] for i in items], "text": words, "turn": turn}
             elif ask["do"] == "tabs":
-                answer = dict(zip(("tabs", "address"), tabs(ask["pid"], ask["title"])))
+                answer = dict(zip(("tabs", "address", "buttons"), tabs(ask["pid"], ask["title"])))
             else:
                 item = kept[ask["turn"]][ask["number"]]
                 answer = {"ok": press(item) if ask["do"] == "press" else focus(item)}

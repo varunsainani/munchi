@@ -33,7 +33,7 @@ def app(munchi, monkeypatch):  # noqa: F811
     window = desk.add("Mail", "mail")
     state = {"items": list(ITEMS), "text": "Welcome to your mail", "pressed": [], "dead": False}
     desk.size = lambda: (1920, 1080)
-    monkeypatch.setattr(screen, "look", lambda pid, title, size: (state["items"], state["text"]))
+    monkeypatch.setattr(screen, "look", lambda pid, title, size, whole=False: (state["items"], state["text"]))
 
     def press(item):
         state["pressed"].append(item.name)
@@ -41,6 +41,8 @@ def app(munchi, monkeypatch):  # noqa: F811
             state["text"] += f" {item.name}"
         return True
 
+    monkeypatch.setattr(screen, "buttons", lambda pid, title: [])
+    monkeypatch.setattr(screen, "picture", lambda: b"a picture")
     monkeypatch.setattr(screen, "press", press)
     monkeypatch.setattr(screen, "focus", lambda item: True)
     munchi.state, munchi.window = state, window
@@ -82,7 +84,7 @@ async def test_never_works_in_a_terminal(app):
     assert not ok and "terminal" in text
 
 
-@pytest.mark.parametrize("profile,fine", [("Work", True), ("campus.edu (Nadia)", True), ("campus.edu (Bilal)", False), ("", False)])
+@pytest.mark.parametrize("profile,fine", [("Work", True), ("campus.edu (Nadia)", True), ("campus.edu (Bilal)", False), ("", True)])
 async def test_only_works_in_the_profiles_the_user_allowed(app, profile, fine):
     app.settings.values["HANDS_PROFILES"] = "Work | campus.edu (Nadia)"
     app.desktop.open[app.window.id] = Window(app.window.id, "Mail", "google-chrome google-chrome", 7)
@@ -147,3 +149,40 @@ async def test_a_press_that_finishes_the_task_ends_it(app):
     brain_says(app, [("operate", {"goal": "open the first thing"})], [("press", {"number": 0, "last": "yes"})], [("give_up", {"reason": "should not be asked again"})])
     ok, text = await say(app, "open the first thing in here and be done")
     assert ok and app.state["pressed"] == [ITEMS[0].name] and ITEMS[0].name in text
+
+
+@pytest.mark.parametrize("button,fine", [("Work", True), ("Nadia", True), ("Bilal", False), ("Bookmarks", True)])
+async def test_knows_whose_chrome_window_it_is_from_the_window_itself(app, monkeypatch, button, fine):
+    from munchi.actions import hands
+    from munchi.profiles import Profile
+
+    app.settings.values["HANDS_PROFILES"] = "Work | campus.edu (Nadia)"
+    monkeypatch.setattr(hands, "profiles", lambda: [Profile("1", "Work", "Omar", "Work"), Profile("2", "campus.edu", "Nadia", "campus.edu (Nadia)"), Profile("3", "campus.edu", "Bilal", "campus.edu (Bilal)")])
+    monkeypatch.setattr(screen, "buttons", lambda pid, title: ["Back", "Reload", button])
+    app.desktop.open[app.window.id] = Window(app.window.id, "Mail", "google-chrome google-chrome", 7)
+    ok, text = await say(app, "click compose")
+    assert ok is fine and bool(app.state["pressed"]) is fine
+
+
+@pytest.mark.parametrize("where", ["google-chrome google-chrome", "gnome-terminal gnome-terminal", "code code"])
+async def test_sees_every_window_whoever_opened_it(app, where):
+    app.desktop.open[app.window.id] = Window(app.window.id, "Something", where, 7)
+    asked = brain_says(app, [("read_screen", {"question": "what is on the screen"})], [("say", {"words": "Your mail is open. There are 12 unread."})])
+    ok, text = await say(app, "Munchi what do you see on the screen, tell me")
+    assert ok and text == "Your mail is open." and '"image"' in asked[1] and "Something" in asked[1]
+
+
+async def test_no_picture_if_the_user_does_not_want_one(app):
+    app.settings.values["SEE_SCREEN"] = "no"
+    asked = brain_says(app, [("read_screen", {"question": "what is on the screen"})], [("say", {"words": "Your mail."})])
+    await say(app, "Munchi what do you see on the screen, tell me")
+    assert '"image"' not in asked[1]
+
+
+async def test_the_brain_knows_the_windows(app):
+    app.desktop.add("Karachi weather", "google-chrome google-chrome")
+    app.recent.add("site", "google search", app.desktop.front, url="https://www.google.com", place="left")
+    asked = brain_says(app, [("answer", {"words": "ok"})])
+    await say(app, "Munchi please do something clever with that one")
+    seen = asked[0]
+    assert "Karachi weather" in seen and "opened by Munchi, on the left, in front" in seen and "the user's own" in seen

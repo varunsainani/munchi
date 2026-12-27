@@ -83,6 +83,23 @@ def tabs(pid: int, title: str) -> tuple[int, str]:
     return answer.get("tabs", 0), answer.get("address", "")
 
 
+def buttons(pid: int, title: str) -> list[str]:
+    """The names on a Chrome window's toolbar. One of them is the profile."""
+    return EYES.ask(do="tabs", pid=pid, title=title).get("buttons", [])
+
+
+def picture() -> bytes:
+    """The whole screen as a small picture. Empty if it can't be taken."""
+    import os
+
+    try:
+        return subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-i", os.environ.get("DISPLAY", ":0"), "-frames:v", "1", "-vf", "scale=1366:-1", "-q:v", "5", "-f", "mjpeg", "-"],
+            capture_output=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+
+
 def press(item: Item) -> bool:
     """Presses without the mouse, where the app allows it."""
     turn, number = item.ref

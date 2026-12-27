@@ -8,11 +8,11 @@ import time
 
 from .. import screen
 from ..desktop import Window
-from ..profiles import may_work_in
+from ..profiles import may_work_in, profiles, seen_in
 from ..screen import Item
 from ..words import first_sentence
 from .core import SCREEN, Failed, action, choice, text
-from .pages import HUMAN, NeedsHuman
+from .pages import HUMAN, NeedsHuman, is_users_own
 
 NEVER = re.compile(
     r"\b(?:delete|remove|erase|trash|discard|wipe|format|uninstall|buy|purchase|pay|checkout|check out|place (?:your )?order|order now|withdraw|transfer|"
@@ -30,14 +30,11 @@ async def front(ctx) -> Window:
     if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", window.app):
         raise Failed("The terminal is in front, and I don't work in there. Open the window you mean first.")
     window = next((w for w in ctx.desktop.windows() if w.id == window.id), window)
-    if "google-chrome" in window.app and "munchi" not in window.app:
-        opened = next((t for t in ctx.recent.things if t.window == window.id), None)
-        label = opened.details.get("profile", "") if opened else ""
-        # Only windows Munchi opened itself are known to belong to a profile the user allowed.
-        if not label:
-            raise Failed("I only work in Chrome windows I opened myself. Tell me the page and the profile.")
-        if not may_work_in(ctx.settings.get("HANDS_PROFILES"), label):
-            raise Failed(f"I may open pages in the {label} profile, but not press things or read there.")
+    if is_users_own(window):
+        opened = next((t for t in ctx.recent.things if t.window == window.id and t.details.get("profile")), None)
+        labels = [opened.details["profile"]] if opened else [p.label for p in seen_in(await asyncio.to_thread(screen.buttons, window.pid, window.title), profiles())]
+        if labels and not any(may_work_in(ctx.settings.get("HANDS_PROFILES"), label) for label in labels):
+            raise Failed(f"This is the {labels[0]} profile. I don't press things in there.")
     return window
 
 
@@ -148,23 +145,31 @@ async def fill_in(ctx, field: str, words: str, enter: str = "no") -> str:
 
 
 @action(
-    "Read the window in front and answer a question about it, or say what it shows.", SCREEN,
-    question=text("what the user wants to know, for example 'summarise this page'"),
+    "Look at the screen and answer a question about it: what is on it, what a page says, a price, a name, a result, or a summary. Works for every window.", SCREEN,
+    question=text("the user's question about what is on the screen"),
 )
 async def read_screen(ctx, question: str) -> str:
-    window = await front(ctx)
-    async with ctx.step("Read the window"):
-        await look(ctx, window)
-        _, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True)
-        if len(words) < 20:
-            raise Failed("There's no text here that I can read.")
+    window = ctx.desktop.active()
+    async with ctx.step("Look at the screen"):
+        words, title = "", window.title if window else ""
+        if window:
+            try:
+                await look(ctx, window)
+            except Failed:
+                pass  # its words can't be read, but the picture still shows it
+            words = (await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True))[1]
+        picture = await asyncio.to_thread(screen.picture) if ctx.settings.get("SEE_SCREEN", "yes").lower() != "no" else b""
+        if len(words) < 20 and not picture:
+            raise Failed("I can't see anything I could read.")
     async with ctx.step("Work out the answer"):
-        answer = await ctx.brain.about_page(question, window.title, screen.about(question, words))
-        opened = next((t for t in ctx.recent.things if t.window == window.id), None)
+        about = lambda: ctx.brain.about_page(question, title, screen.about(question, words), picture, ctx.windows_now())  # noqa: E731
+        answer = await about()
+        opened = next((t for t in ctx.recent.things if window and t.window == window.id), None)
         if NOT_THERE.search(answer) and opened and time.time() - opened.at < 20:
             await ctx.sleep(1.5)  # perhaps the page wasn't complete yet
-            _, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True)
-            answer = await ctx.brain.about_page(question, window.title, screen.about(question, words))
+            words = (await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True))[1]
+            picture = await asyncio.to_thread(screen.picture) if picture else b""
+            answer = await about()
     ctx.page("On the screen", answer)
     return first_sentence(answer)[:140]
 

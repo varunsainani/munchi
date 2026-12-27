@@ -71,7 +71,7 @@ async def test_several_requests_without_a_new_tap(app):
     await until(lambda: len(app.live.replies) == 3)
     results = [e["text"] for e in app.events if e["t"] == "result"]
     assert results == ["2 + 2 = 4", "3 × 3 = 9", "10 - 1 = 9"] and app.staying and app.live.running
-    assert app.live.replies[0] == ("0", "calculate", {"result": "2 + 2 = 4"})
+    assert app.live.replies[0] == ("0", "calculate", {"result": "2 + 2 = 4", "windows": ""})
 
 
 async def test_a_question_is_answered_by_the_next_words(app):
