@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
 
 from .. import config
 from ..profiles import profiles
+from .desktop import program
 from .text import _families
 
 MADDER, MARIGOLD, INDIGO, COTTON, PISTA, INK, LEAF = "#8C1C3B", "#F6A82B", "#163161", "#FFF4E3", "#CCE3A7", "#2B0B18", "#214F2E"
@@ -160,7 +161,7 @@ class Home(QWidget):
         side.addWidget(self._label("Chrome profile to use", "head"))
         self.profile = QComboBox()
         known = [p.label for p in profiles()]
-        self.profile.addItems(known or ["Install Google Chrome first"])
+        self.profile.addItems(known or ["Open Chrome once, then start Munchi again" if program("chrome") else "Install Google Chrome first"])
         now = self.settings.get("CHROME_PROFILE") or self.settings.get("HANDS_PROFILES").split("|")[0].strip()
         if now in known:
             self.profile.setCurrentText(now)
