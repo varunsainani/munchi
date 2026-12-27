@@ -495,7 +495,10 @@ def which_option(words: str, options: list[str]) -> int | None:
     if said.startswith(("yes", "yeah", "haan")) and options and options[-1].lower().startswith("yes"):
         return len(options) - 1
     if said in ("no", "nope", "none", "none of them", "none of these", "nahi"):
-        return next((i for i, o in enumerate(options) if o.lower().startswith(("no", "none"))), None)
+        return next((i for i, o in enumerate(options) if o.lower().startswith(("no", "none", "leave"))), None)
+    inside = [i for i, o in enumerate(options) if len(o) > 5 and o.lower() in said]
+    if len(inside) == 1:
+        return inside[0]
     scores = [likeness(said, option) for option in options]
     best = max(scores)
     if best >= 80 and scores.count(best) == 1:

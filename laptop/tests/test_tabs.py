@@ -13,7 +13,7 @@ from munchi.rules import read
 from munchi.runner import in_short
 from munchi.words import first_sentence
 from test_memory import Desk
-from test_runner import last, munchi  # noqa: F401
+from test_runner import last, munchi, until  # noqa: F401
 
 CHROME = "google-chrome google-chrome"
 WORK = Profile("Profile 5", "Work", "Nadia", "Work")
@@ -68,7 +68,11 @@ async def test_leaves_a_window_it_cannot_see_into(chrome, monkeypatch):
     window = chrome.add("github.com")
     monkeypatch.setattr(screen, "tabs", lambda pid, title: (0, ""))
     chrome.recent.add("site", "github", window.id, url="https://github.com/", profile="Work")
-    await chrome.begin("close it")
+    job = chrome.begin("close it")
+    await until(lambda: chrome.asking)
+    assert last(chrome, "ask")["options"] == ["Only this tab", "The whole window", "Leave it"]
+    chrome.begin("leave it open")
+    await job
     assert not last(chrome, "result")["ok"] and window.id in chrome.desktop.open
 
 
@@ -167,7 +171,7 @@ async def test_google_asks_a_new_chrome_if_it_is_a_robot(chrome, monkeypatch, al
         return chrome.add("google.com")
 
     chrome.browser = Browser()
-    chrome.settings.values["HANDS_PROFILES"] = allowed
+    chrome.settings.values |= {"HANDS_PROFILES": allowed, "CHROME_PROFILE": "munchi"}
     monkeypatch.setattr(web, "open_in_profile", in_profile)
     monkeypatch.setattr(web, "profiles", lambda: [WORK])
     await chrome.begin("search google for robots")
@@ -188,3 +192,93 @@ def test_a_reminder_and_a_task():
     assert both and both[0] == ("set_alarm", {"kind": "reminder", "time": "in 1 minute", "label": "drink water"}) and len(both) == 2 and both[1][0] != "set_alarm"
     assert read("remind me in 10 minutes to call Ali and open the door", []) is None  # the brain decides
     assert len(read("remind me in 10 minutes to call Ali", [])) == 1
+
+
+# What really went wrong with the first commands from a real phone
+
+
+@pytest.fixture
+def desk(chrome, monkeypatch):
+    """The user has a window with their own tabs open. Pages Munchi opens get a window of their own."""
+    chrome.settings.values["HANDS_PROFILES"] = "Work"
+    monkeypatch.setattr(web, "profiles", lambda: [WORK])
+    chrome.theirs = chrome.add("mail.google.com/mail", "youtube.com/watch")
+    chrome.placed = []
+    chrome.desktop.tile = lambda wid, side: chrome.placed.append((wid, side))
+
+    async def in_profile(ctx, profile, url=""):
+        return chrome.add(url.split("//")[-1] or "newtab")
+
+    monkeypatch.setattr(web, "open_in_profile", in_profile)
+    return chrome
+
+
+def mine(desk):
+    return [i for i in desk.desktop.open if i != desk.theirs.id]
+
+
+def test_open_chrome_and_search_is_one_thing():
+    assert read("Hey Munchi, open the Chrome and search for the Karachi weather.", []) == [("search", {"query": "Karachi weather", "where": "google"})]
+
+
+async def test_chrome_opens_a_window_of_its_own(desk):
+    await desk.begin("open chrome")
+    assert last(desk, "result")["ok"] and len(mine(desk)) == 1 and desk.tabs[desk.theirs.id] == ["mail.google.com/mail", "youtube.com/watch"]
+
+
+async def test_the_next_page_takes_the_empty_window_and_its_side(desk):
+    await desk.begin_calls("on the right side open another tab and search for tea", [
+        ("shortcut", {"what": "new_tab"}), ("window", {"move": "right"}), ("search", {"query": "tea"})]).task
+    assert len(mine(desk)) == 1 and desk.placed[-1] == (mine(desk)[0], "right")
+    assert desk.theirs.id not in [wid for wid, _ in desk.placed]
+
+
+async def test_another_tab_keeps_the_first_one(desk):
+    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
+    await desk.begin_calls("search milk in another tab", [("search", {"query": "milk", "another": "yes"})]).task
+    assert len(mine(desk)) == 2
+    await desk.begin_calls("search sugar", [("search", {"query": "sugar"})]).task
+    assert len(mine(desk)) == 2, "without 'another' the page is replaced"
+
+
+@pytest.mark.parametrize("name", ["", "it", "Google Chrome", "that chrome tab", "chrome tab", "tab", "that chrome tape"])
+async def test_that_chrome_tab_is_munchis_own(desk, name):
+    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
+    desk.desktop.activate(desk.theirs.id)
+    await desk.begin_calls("shift it to the left side", [("window", {"move": "left", **({"name": name} if name else {})})]).task
+    assert desk.placed == [(mine(desk)[0], "left")]
+
+
+async def test_close_all_the_profiles_you_opened_leaves_none(desk):
+    await desk.begin("open chrome")
+    await desk.begin_calls("search tea", [("search", {"query": "tea"})]).task
+    await desk.begin_calls("another", [("open_website", {"site": "github", "another": "yes"})]).task
+    await desk.begin("close all the profiles you opened")
+    assert not mine(desk) and desk.theirs.id in desk.desktop.open and "left" not in last(desk, "result")["text"]
+
+
+async def test_closing_the_users_own_window_is_their_choice(desk):
+    job = desk.begin_calls("close that chrome tab too", [("window", {"move": "close", "name": "chrome"})])
+    await until(lambda: desk.asking)
+    assert "2 tabs" in last(desk, "ask")["q"]
+    desk.begin("only this tab")
+    await job.task
+    assert desk.tabs[desk.theirs.id] == ["mail.google.com/mail"] and desk.theirs.id in desk.desktop.open
+
+
+async def test_an_app_that_was_open_before_is_not_closed(desk, monkeypatch):
+    from munchi.actions import apps
+
+    editor = desk.desktop.add("Notes", "editor")
+
+    async def found(ctx, name):
+        return type("App", (), {"get_name": lambda self: "Notes", "get_id": lambda self: "notes.desktop"})()
+
+    async def up(ctx, app):
+        return editor.id
+
+    monkeypatch.setattr(apps, "find_app", found)
+    monkeypatch.setattr(apps, "bring_up", up)
+    await desk.begin_calls("open notes", [("open_app", {"name": "notes"})]).task
+    await desk.begin("close everything you opened")
+    assert editor.id in desk.desktop.open

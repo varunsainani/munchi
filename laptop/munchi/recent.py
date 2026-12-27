@@ -12,6 +12,7 @@ from .words import likeness
 KEEP_SECONDS = 45 * 60
 
 IT = r"(?:it|that|this one|that one|this thing|that thing|the same(?: one| thing)?)"
+CHROME_THING = r"(?:last |other |new )?(?:google )?chrome(?: (?:tab|window|page|profile|browser))?|(?:last |other |new )?(?:tab|browser|profile|chrome tape|tape)"
 HIM = r"(?:him|her|them|that person|the same person)"
 
 # Words people use for a thing instead of its name.
@@ -40,15 +41,29 @@ class Thing:
 class Recent:
     def __init__(self):
         self.things: deque[Thing] = deque(maxlen=40)
+        self.place = ""  # the side of the screen that the next page takes over
         self.talk: deque[tuple[float, str, str, bool]] = deque(maxlen=14)
 
     def add(self, kind: str, name: str, window: int = 0, **details) -> Thing:
         """Newest first. Doing the same thing again moves it to the front."""
         thing = Thing(kind, name, window=window, details={k: v for k, v in details.items() if v})
+        if self.place and kind in ("site", "video"):
+            thing.details["place"], self.place = self.place, ""
         for old in [t for t in self.things if t.kind == kind and (t.window == window if window else t.name.lower() == name.lower())]:
             self.things.remove(old)
         self.things.appendleft(thing)
         return thing
+
+    def forget(self, window: int) -> None:
+        """That window makes room for another page."""
+        for thing in [t for t in self.things if t.window == window]:
+            self.things.remove(thing)
+
+    def touch(self, thing: Thing) -> None:
+        """It is what the user is dealing with now."""
+        self.things.remove(thing)
+        thing.at = time.time()
+        self.things.appendleft(thing)
 
     def said(self, words: str, result: str, ok: bool) -> None:
         self.talk.append((time.time(), words, result, ok))
@@ -67,6 +82,8 @@ class Recent:
         said = re.sub(r"^(?:the|my|that|this)\s+", "", said.lower().strip())
         if not said or re.fullmatch(IT, said) or said in ("one", "last one", "window you opened", "thing you opened"):
             return self.last(windows=windows)
+        if re.fullmatch(CHROME_THING, said):
+            return self.last("site", "video", windows=windows)
         for kind, names in KIND_WORDS.items():
             if said in names and (found := self.last(kind, windows=windows)):
                 return found

@@ -12,6 +12,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio  # noqa: E402
 from rapidfuzz import fuzz  # noqa: E402
 
+from .. import screen
 from ..desktop import launch
 from ..recent import IT
 from .core import Failed, action, choice, text
@@ -65,6 +66,7 @@ def windows_of(ctx, app: Gio.DesktopAppInfo) -> list:
 
 
 # These reopen the user's last files, so typing would land in them. Always start with a blank page instead.
+CHROME = ("google-chrome.desktop", "com.google.Chrome.desktop")
 BLANK_PAGE = {"org.gnome.TextEditor.desktop": ("gnome-text-editor", "--standalone")}
 
 
@@ -90,11 +92,20 @@ async def bring_up(ctx, app: Gio.DesktopAppInfo) -> int:
 async def open_app(ctx, name: str) -> str:
     app = await find_app(ctx, name)
     async with ctx.step(f"Open {app.get_name()}"):
-        ctx.recent.add("app", app.get_name(), await bring_up(ctx, app))
+        if app.get_id() in CHROME:  # never the user's own window, that one is theirs
+            from .web import open_blank
+
+            await open_blank(ctx)
+            return "Chrome is open"
+        before = ctx.open_windows()
+        window = await bring_up(ctx, app)
+        ctx.recent.add("app", app.get_name(), window, was_open=window in before)
     return f"{app.get_name()} is open"
 
 
 async def pick_window(ctx, name: str):
+    if not name and (last := ctx.recent.last(windows=ctx.open_windows())):
+        name = "it"  # what Munchi opened last is meant, not whatever the user has in front
     if not name or name.lower() in ("this", "window", "this window", "the window", "current window"):
         window = ctx.desktop.active()
         if not window:
@@ -123,18 +134,15 @@ MOVES = ("close", "focus", "minimise", "maximise", "left", "right")
 
 @action(
     "Close, focus, minimise or maximise a window, or place it on the left or right half of the screen.",
-    move=choice(*MOVES), name=text("the app or window name, or 'it' for the last thing Munchi opened. Leave out for the window in front", optional=True),
+    move=choice(*MOVES), name=text("the app, website or window name. 'it' for the last thing Munchi opened, also when they say that tab or that Chrome tab. 'this window' for the one in front", optional=True),
 )
 async def window(ctx, move: str, name: str = "") -> str:
     target, label = await pick_window(ctx, name)
     desk = ctx.desktop
     async with ctx.step(f"{label}: {move}"):
         if move == "close":
-            opened = next((t for t in ctx.recent.things if t.window == target.id), None)
-            if opened and is_users_own(target):
-                if not await close_ours(ctx, target.id):
-                    raise Failed(f"Your own tabs are in that window too, so I left {label} open.")
-                return f"{label} is closed"
+            if is_users_own(target) and not await close_ours(ctx, target.id):
+                return await close_the_users(ctx, target)
             desk.close(target.id)
             try:
                 await ctx.wait_until(lambda: target.id not in {w.id for w in desk.windows()}, f"{label} to close", 6)
@@ -148,14 +156,37 @@ async def window(ctx, move: str, name: str = "") -> str:
                 desk.maximise(target.id)
             elif move in ("left", "right"):
                 desk.tile(target.id, move)
+            for thing in ctx.recent.things:
+                if thing.window == target.id and move in ("left", "right", "maximise"):
+                    thing.details["place"] = move
     return {"close": f"{label} is closed", "focus": f"{label} is in front", "minimise": f"{label} is minimised",
             "maximise": f"{label} fills the screen"}.get(move, f"{label} is on the {move}")
 
 
-@action("Close every window Munchi opened, when the user says to close both, all or everything.")
+async def close_the_users(ctx, target) -> str:
+    """The user's own Chrome window. Closing it could take many tabs along, so they decide."""
+    tabs, _ = await asyncio.to_thread(screen.tabs, target.pid, target.title)
+    title = re.sub(r"\s+[-–]\s+Google Chrome$", "", target.title)[:36]
+    many = f"with {tabs} tabs" if tabs > 1 else "of yours"
+    picked = await ctx.ask(f"“{title}” is a window {many}. Close it?", ["Only this tab", "The whole window", "Leave it"])
+    if picked == 2:
+        raise Failed("Okay, I left it open.")
+    if picked == 1:
+        ctx.desktop.close(target.id)
+        return "Window closed"
+    ctx.desktop.activate(target.id)
+    await ctx.sleep(0.3)
+    active = ctx.desktop.active()
+    if not active or active.id != target.id:
+        raise Failed("Another window came in front, so I closed nothing.")
+    ctx.desktop.keys("ctrl+w")
+    return "Tab closed"
+
+
+@action("Close every window, tab and profile Munchi opened, when the user says to close both, all, everything, or all the tabs or profiles you opened.")
 async def close_opened(ctx) -> str:
     open_now = ctx.open_windows()
-    mine = [thing for thing in ctx.recent.things if thing.window in open_now]
+    mine = list({thing.window: thing for thing in ctx.recent.things if thing.window in open_now and not thing.details.get("was_open")}.values())
     if not mine:
         raise Failed("I haven't opened anything that is still open.")
     async with ctx.step("Close what I opened"):
@@ -212,6 +243,14 @@ async def shortcut(ctx, what: str) -> str:
     active = ctx.desktop.active()
     if not active:
         raise Failed("No window is open.")
+    if what == "new_tab" and "firefox" not in active.app:
+        from .web import open_blank
+
+        async with ctx.step("Open a new Chrome window"):
+            await open_blank(ctx)
+        return "A new Chrome window is open"
+    if what == "close_tab" and "firefox" not in active.app:
+        return await window(ctx, "close", "that chrome tab" if ctx.recent.last("site", "video", windows=ctx.open_windows()) else "this window")
     name = what.replace("_", " ")
     async with ctx.step(name.capitalize()):
         if what.startswith("scroll"):

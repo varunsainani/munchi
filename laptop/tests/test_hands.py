@@ -140,7 +140,7 @@ async def test_the_second_half_of_a_request_is_not_forgotten(app, monkeypatch):
 
 
 async def _calculator():
-    return type("App", (), {"get_name": lambda self: "Calculator"})()
+    return type("App", (), {"get_name": lambda self: "Calculator", "get_id": lambda self: "calculator.desktop"})()
 
 
 async def test_a_press_that_finishes_the_task_ends_it(app):

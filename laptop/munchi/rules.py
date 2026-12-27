@@ -210,6 +210,8 @@ def _merge(calls: list[Call]) -> list[Call]:
             continue
         if call[0] == "open_website" and call[1]["site"].lower() == "youtube" and "play_video" in later:
             continue
+        if call[0] == "open_app" and re.fullmatch(r"(?:google )?chrome|browser", call[1]["name"], re.I) and later & {*WEB_TASKS}:
+            continue  # the page opens Chrome by itself
         merged.append(call)
     return merged
 
@@ -367,9 +369,14 @@ CREDIT = r"(?:udhaar|udhar|udhaar|udar|credit|loan|debt)"
 BIT = r"(?:a (?:little|bit|little bit|tad) |slightly |much |even )?(?:more )?"
 IT_IS = r"(?:the |my |this )?(?:screen|laptop|display|it|it's|sound|music|volume|video|song)?(?:'s| is|s)? ?(?:way |a bit |a little |far )?too"
 
+def bare(query: str) -> str:
+    """'the Karachi weather' is about Karachi weather, but "The Message" is a film."""
+    return re.sub(r"^(?:the|a|an|some) ", "", query)
+
+
 RULES: list[tuple[str, object]] = [
     # "Close" is often heard as "post", "pose" or "clothes". Nothing else makes sense in front of these words.
-    (r"(?:now |then )?(?:close|shut|post|pose|clothes|cloths|cause|chose|closed|hose|goes|quit) (?:down )?(?:everything|all|all the (?:windows|things|pages)|every window)(?: that)? (?:you(?:'ve| have)?|munchi) (?:just )?open(?:ed)?",
+    (r"(?:now |then )?(?:close|shut|post|pose|clothes|cloths|cause|chose|closed|hose|goes|quit) (?:down )?(?:everything|all|all|(?:all )?(?:the |those |these )?(?:chrome )?(?:windows|things|pages|tabs|tapes|profiles|profile|apps|websites)|every (?:window|tab|profile|thing))(?: that)? (?:you(?:'ve| have)?|munchi) (?:just )?open(?:ed)?",
      lambda m: ("close_opened", {})),
     (r"(?:write|make|take|add|save|leave|keep) (?:me )?(?:a |the )?(?:quick |short |small )?note (?:that|saying|to self|about the fact that|:)[\s:,]*(?P<x>.+)", lambda m: ("note", {"words": m["x"]})),
     (r"(?:please )?(?:note|note down|remember)(?: down)? that (?P<x>.+)", lambda m: ("note", {"words": m["x"]})),
@@ -450,10 +457,10 @@ RULES: list[tuple[str, object]] = [
      lambda m: ("media", {"what": "pause" if m["x"] == "pause" or m[0].startswith("stop") else "play"})),
     (r"(?P<x>next|previous|skip)(?: (?:the |this )?(?:song|video|track))", lambda m: ("media", {"what": "previous" if m["x"] == "previous" else "next"})),
     (r"(?:open youtube and )?(?:search|find|look up|look for)(?: for)? (?P<q>.+?) on (?P<w>youtube|google|maps|google maps)",
-     lambda m: ("search", {"query": m["q"], "where": m["w"].split()[-1]})),
+     lambda m: ("search", {"query": bare(m["q"]), "where": m["w"].split()[-1]})),
     (r"(?:search|look)(?: (?P<w>youtube|google maps|google|maps|the web|the internet|online))?(?: for| up)? (?P<q>.+)",
-     lambda m: ("search", {"query": m["q"], "where": m["w"].split()[-1] if m["w"] in ("youtube", "google", "maps", "google maps") else "google"})),
-    (r"google (?P<q>(?!chrome|maps|drive|calendar|docs).+)", lambda m: ("search", {"query": m["q"], "where": "google"})),
+     lambda m: ("search", {"query": bare(m["q"]), "where": m["w"].split()[-1] if m["w"] in ("youtube", "google", "maps", "google maps") else "google"})),
+    (r"google (?P<q>(?!chrome|maps|drive|calendar|docs).+)", lambda m: ("search", {"query": bare(m["q"]), "where": "google"})),
     (r"(?:pause|stop) (?:the )?(?!(?:it|that|this)$).{2,40}", lambda m: ("media", {"what": "pause"})),
     (r"(?:open youtube and )?play (?P<q>.+?)(?: on youtube| in youtube| from youtube)?", lambda m: ("play_video", {"query": m["q"]})),
     # Alarms
