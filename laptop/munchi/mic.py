@@ -58,7 +58,7 @@ class Remote:
         await self.socket.send(self.session.seal(secure.KIND_AUDIO, pcm))
 
     async def listen(self) -> None:
-        await self.say({"t": "listen", "id": uuid.uuid4().hex, "ts": time.time() * 1000})
+        await self.say({"t": "listen", "mode": "stay", "id": uuid.uuid4().hex, "ts": time.time() * 1000})
 
 
 async def record(remote: Remote, stop: asyncio.Event) -> None:
@@ -81,14 +81,14 @@ async def enter(prompt: str) -> str:
     return (await asyncio.get_running_loop().run_in_executor(None, sys.stdin.readline)).strip()
 
 
-async def one_command(remote: Remote) -> None:
+async def keep_listening(remote: Remote) -> None:
     stop = asyncio.Event()
     await remote.listen()
     job = asyncio.create_task(record(remote, stop))
-    await enter("  Listening. Press Enter when you're done. ")
+    await enter("  Listening until you press Enter. Just talk.\n")
     stop.set()
     await job
-    await remote.say({"t": "done"})
+    await remote.say({"t": "rest"})
 
 
 async def show(remote: Remote) -> None:
@@ -96,8 +96,8 @@ async def show(remote: Remote) -> None:
     while True:
         event = await remote.heard.get()
         kind = event["t"]
-        if kind == "heard":
-            print(f"\n  heard: {event['text']}")
+        if kind == "state" and event.get("heard"):
+            print(f"\n  heard: {event['heard']}")
         elif kind == "ask":
             print(f"\n  {event['q']} " + "  ".join(f"[{i + 1}] {o}" for i, o in enumerate(event["options"])))
         elif kind in ("result", "missed"):
@@ -110,7 +110,7 @@ async def main() -> None:
     except (OSError, asyncio.TimeoutError):
         sys.exit("Munchi isn't running. Start it first with: munchi")
     shower = asyncio.create_task(show(remote))
-    print("\nThe laptop's microphone is Munchi's ear now.\n  Enter   speak, then Enter again\n  stop    stop what it is doing\n  quit    leave\nYou can also type a command.\n")
+    print("\nThe laptop's microphone is Munchi's ear now.\n  Enter   start talking, as many commands as you like, and Enter again to end\n  stop    stop what it is doing\n  quit    leave\nYou can also type a command.\n")
     try:
         while True:
             words = await enter("> ")
@@ -122,7 +122,7 @@ async def main() -> None:
                 await remote.say({"t": "text", "id": uuid.uuid4().hex, "ts": time.time() * 1000, "text": words})
                 await asyncio.sleep(0.3)
             else:
-                await one_command(remote)
+                await keep_listening(remote)
                 await asyncio.sleep(0.3)
     finally:
         shower.cancel()
