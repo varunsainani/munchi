@@ -51,12 +51,14 @@ munchi check      # see what is ready
 munchi ready      # run this just before presenting
 ```
 
-Build the app with `cd android && ./gradlew assembleDebug`, install it on the phone, then pair:
+Build the app once, then plug in the phone with USB debugging on:
 
 ```bash
-munchi phone      # phone plugged in by USB, with USB debugging on
-munchi pair       # or show a QR code to scan
+(cd android && ./gradlew assembleDebug) && cp android/app/build/outputs/apk/debug/app-debug.apk Munchi.apk
+munchi phone      # installs the app and pairs it with this laptop
 ```
+
+After that the cable can go. A phone that already has the app can also be paired with `munchi pair`, which shows a QR code to scan. Anyone who holds the paired phone can speak.
 
 No phone at hand? `munchi mic` uses the laptop's microphone in its place. It is also a good spare during a presentation.
 
