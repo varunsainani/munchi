@@ -12,7 +12,7 @@ import httpx
 
 from ..config import Contact
 from ..words import likeness
-from .core import QUIET, Failed, action, text
+from .core import QUIET, SCREEN, Failed, action, text
 
 GRAPH = "https://graph.facebook.com/v27.0"
 
@@ -88,13 +88,18 @@ def _error_code(reply: httpx.Response) -> int:
 
 
 @action(
-    "Send an email to a contact.", QUIET,
-    to=text("the contact's name as spoken, or 'him' for the last person"), subject=text("a short subject line", optional=True),
-    message=text("the full email text, polite and complete, written for the user"),
+    "Write and send an email with the user's Gmail.", SCREEN,
+    to=text("the person's name as spoken, their email address if it is said, or 'him' for the last person"), subject=text("a short subject line", optional=True),
+    message=text("the full email text, polite and complete, written for the user. Leave out if they didn't say what it is about", optional=True),
+    profile=text("the Chrome profile whose Gmail to use, only if they name one", optional=True),
 )
-async def send_email(ctx, to: str, message: str, subject: str = "") -> str:
+async def send_email(ctx, to: str, message: str = "", subject: str = "", profile: str = "") -> str:
+    if not message.strip():
+        raise Failed(f"What should I write to {to}? Say it like: email {to} that the report is ready.")
     if not ctx.settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"):
-        raise Failed("Email isn't set up yet.")
+        from .chat import gmail  # the way they would do it themselves: in Chrome, where they are signed in
+
+        return await gmail(ctx, to, message.strip(), subject, profile)
     async with ctx.step(f"Find {to}"):
         person = await find_contact(ctx, to, "email")
     mail = EmailMessage()

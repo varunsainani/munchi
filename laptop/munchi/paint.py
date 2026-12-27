@@ -354,7 +354,7 @@ def _paper(cr, x, y, w, h, rise):
     cr.fill()
 
 
-APPS = {"whatsapp": "WhatsApp", "email": "Email"}
+APPS = {"whatsapp": "WhatsApp", "email": "Email", "slack": "Slack", "telegram": "Telegram"}
 
 
 def _chit(cr, model, x, bar_y, t):

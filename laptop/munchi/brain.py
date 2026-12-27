@@ -295,7 +295,7 @@ def missed_language(words: str, calls: list[tuple[str, dict]]) -> str:
         return ""
     for name, args in calls:
         message = str(args.get("message", ""))
-        if name not in ("send_whatsapp", "send_email") or not message:
+        if name not in ("send_whatsapp", "send_email", "send_chat") or not message:
             continue
         flat = lambda text: re.sub(r"\W+", " ", text).strip().lower()  # noqa: E731
         copied = language != "english" and len(flat(message)) > 12 and flat(message) in flat(words)
@@ -317,7 +317,7 @@ def _no_blind_messages(calls: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """Stops 'send Zohaib the wifi password' from sending just the words 'the wifi password'."""
     for name, args in calls:
         message = str(args.get("message", "")).strip()
-        if name in ("send_whatsapp", "send_email") and UNKNOWN_THING.match(message):
+        if name in ("send_whatsapp", "send_email", "send_chat") and UNKNOWN_THING.match(message):
             thing = re.sub(r"^(?:here is |here's )", "", message, flags=re.I).rstrip(".!? ")
             return [("cannot", {"reason": f"I don't know {thing}, so I didn't send anything. Tell me exactly what to write."})]
     return calls

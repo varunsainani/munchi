@@ -270,7 +270,7 @@ private fun CardSlip(model: MunchiModel) {
     val card = model.card ?: return
     Chit(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${if (card.app == "email") "Email" else "WhatsApp"} to ${card.to}", style = Type.firm, color = Madder)
+            Text("${mapOf("email" to "Email", "slack" to "Slack", "telegram" to "Telegram")[card.app] ?: "WhatsApp"} to ${card.to}", style = Type.firm, color = Madder)
             if (card.subject.isNotEmpty()) Text(card.subject, style = Type.firm, color = Ink)
             Text(card.message, style = Type.body, color = Ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
             if (card.state != "sending") {

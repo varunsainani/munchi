@@ -167,6 +167,33 @@ class Desktop:
                     return screen
         return screens[0]
 
+    # The clipboard. What the user had copied is kept and given back.
+
+    @staticmethod
+    def copy(words: str | bytes, kind: str = "UTF8_STRING") -> None:
+        subprocess.run(["xclip", "-selection", "clipboard", "-t", kind, "-i"], input=words if isinstance(words, bytes) else words.encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+
+    @staticmethod
+    def copied(kind: str = "UTF8_STRING") -> str:
+        done = subprocess.run(["xclip", "-selection", "clipboard", "-t", kind, "-o"], capture_output=True, timeout=3)
+        return done.stdout.decode("utf8", "replace") if done.returncode == 0 else ""
+
+    def keep_copied(self) -> tuple[str, bytes]:
+        try:
+            kinds = self.copied("TARGETS").split()
+            kind = next((k for k in ("image/png", "UTF8_STRING") if k in kinds), "")
+            held = subprocess.run(["xclip", "-selection", "clipboard", "-t", kind, "-o"], capture_output=True, timeout=5).stdout if kind else b""
+            return kind, held
+        except (OSError, subprocess.TimeoutExpired):
+            return "", b""
+
+    def give_back(self, kept: tuple[str, bytes]) -> None:
+        try:
+            self.copy(kept[1], kept[0] or "UTF8_STRING")
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
     def box(self, wid: int) -> tuple[int, int, int, int]:
         """Where a window is: x, y, width, height, without its shadow."""
         with self._lock:
