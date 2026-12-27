@@ -88,14 +88,15 @@ class Turns:
     """Decides when a sentence begins and when it is over.
 
     Silence alone is not enough: people stop to think in the middle of "close the ... Wikipedia
-    tab". So after a short silence the words so far are read, and an unfinished sentence gets more time.
+    tab", or go on with a second part. So after a short silence the words so far are read, and `wait`
+    says for how many seconds of silence these words deserve patience.
     """
 
-    READ_AFTER, ENOUGH, PATIENT, LONGEST = 3, 6, 26, 250  # pieces of 100 ms
+    READ_AFTER, UNKNOWN, LONGEST = 3, 30, 300  # pieces of 100 ms
 
-    def __init__(self, begin: Callable[[], None], feed: Callable[[bytes], None], end: Callable[[], None], so_far: Callable[[], Awaitable[str]], unfinished: Callable[[str], bool]):
+    def __init__(self, begin: Callable[[], None], feed: Callable[[bytes], None], end: Callable[[], None], so_far: Callable[[], Awaitable[str]], wait: Callable[[str], float]):
         self.gate = Gate()
-        self.begin, self.feed, self.end, self.so_far, self.unfinished = begin, feed, end, so_far, unfinished
+        self.begin, self.feed, self.end, self.so_far, self.wait = begin, feed, end, so_far, wait
         self.speaking, self._silence, self._length = False, 0, 0
         self._reading: asyncio.Task | None = None
 
@@ -123,10 +124,9 @@ class Turns:
 
     def _patience(self) -> int:
         if self._reading is None or not self._reading.done():
-            return self.PATIENT  # its words are not known yet
-        if self._reading.cancelled() or self._reading.exception():
-            return self.ENOUGH
-        return self.PATIENT if self.unfinished(self._reading.result()) else self.ENOUGH
+            return self.UNKNOWN  # its words are not known yet
+        words = "" if self._reading.cancelled() or self._reading.exception() else self._reading.result()
+        return round(self.wait(words) * 10)
 
     def _forget(self) -> None:
         if self._reading:

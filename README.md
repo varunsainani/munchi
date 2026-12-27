@@ -30,7 +30,7 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 
 These run at once, without an internet brain. With a free Gemini key, Munchi also understands harder requests and can write letters and emails.
 
-Tap once and talk. Munchi keeps listening while it works, so you can say the next thing, answer its question ("the second one") or talk to somebody else in between. It stops when you tap again or say "stop listening".
+Tap once and talk. Munchi keeps listening while it works, so you can say the next thing, answer its question ("the second one") or talk to somebody else in between. It lets you finish first: it acts after 1.5 seconds of silence, waits longer when a sentence is clearly not over, and is quick only for words like "stop". `LISTEN_PATIENCE` in the settings changes the 1.5 seconds. It stops when you tap again or say "stop listening".
 
 Pages open as tabs in one Chrome window of its own, and your windows are left alone. A second window only comes when you ask for a window or for one side of the screen. It presses things by name, or by looking at the screen: "click the red bag", "open the first news story". "That tab", "it" and "everything you opened" mean what Munchi opened.
 

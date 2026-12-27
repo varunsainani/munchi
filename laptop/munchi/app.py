@@ -26,7 +26,7 @@ from .link import Link
 from .live import LiveEar, Turns
 from .online_ears import OnlineEars
 from .profiles import profiles
-from .rules import only_a_scrap, tidy, unfinished
+from .rules import only_a_scrap, patience, tidy
 from .runner import STOP_WORDS, TRY_AGAIN, Runner
 from .store import Store
 
@@ -161,11 +161,18 @@ class Munchi:
 
     def _stay(self) -> None:
         self.listening = self.staying = True
-        self._turns = Turns(self._sentence_begins, self._sentence_goes_on, self._sentence_ends, self.ear.so_far, lambda words: not self.runner.asking and unfinished(words))
+        self._turns = Turns(self._sentence_begins, self._sentence_goes_on, self._sentence_ends, self.ear.so_far, self._wait)
         self.ear.cancel()
         if self.live.wanted:
             self.live.start()
         self.emit({"t": "state", "s": "listening"})
+
+    def _wait(self, words: str) -> float:
+        try:
+            usual = min(max(float(self.settings.get("LISTEN_PATIENCE", "1.5")), 0.4), 4)
+        except ValueError:
+            usual = 1.5
+        return patience(words, usual, answering=self.runner.asking)
 
     def _hear_on(self, pcm: bytes) -> None:
         self._turns.take(pcm)

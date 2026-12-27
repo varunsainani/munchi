@@ -79,6 +79,17 @@ def unfinished(words: str) -> bool:
     return only_a_scrap(said) or not ALONE.fullmatch(said) and bool(HANGS.search(said))
 
 
+QUICK, UNFINISHED = 0.6, 3.0  # seconds of silence
+
+
+def patience(words: str, usual: float = 1.5, answering: bool = False) -> float:
+    """How long to stay silent before acting. People stop to think, and often go on with "and then ..."."""
+    said = re.sub(r"[\s.,!?…-]+$", "", words.strip())
+    if answering or ALONE.fullmatch(said) or re.fullmatch(r"(?:stop|pause|resume|cancel|undo|close|mute) (?:it|that|this|the (?:music|song|video))|stop listening", said, re.I):
+        return QUICK
+    return max(UNFINISHED, usual) if unfinished(words) else usual
+
+
 def tidy(text: str, ends: str = " ,.!?") -> str:
     text = mend(text.replace("’", "'").replace("“", '"').replace("”", '"').strip())
     return POLITE.sub("", text, count=1).strip(ends) if text else ""

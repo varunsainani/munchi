@@ -133,29 +133,45 @@ async def test_only_the_near_voice_is_sent_on(app):
     await app.on_message({"t": "listen", "mode": "stay"})
     await speak(app, *tone(0.0005, 15))
     assert not app.live.sound
-    await speak(app, *tone(0.03, 5), *tone(0.0005, 15))
-    assert app.live.sound[0] == "begin" and app.live.sound[-1] == "end" and sentences(app) == [3 + 5 + 6]
+    await speak(app, *tone(0.03, 5), *tone(0.0005, 20))
+    assert app.live.sound[0] == "begin" and app.live.sound[-1] == "end" and sentences(app) == [3 + 5 + 15]
+
+
+QUIET, VOICE = tone(0.0005, 1), tone(0.03, 1)
 
 
 async def test_a_pause_to_think_does_not_cut_the_sentence(app):
     await app.on_message({"t": "listen", "mode": "stay"})
     app.ear.reads = ["close the", "close the Wikipedia tab"]
-    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 18), *tone(0.03, 8), *tone(0.0005, 10))
-    assert len(sentences(app)) == 1, "1.8 seconds of silence inside, and still one sentence"
+    await speak(app, *QUIET * 12, *VOICE * 6, *QUIET * 25, *VOICE * 8, *QUIET * 16)
+    assert len(sentences(app)) == 1, "2.5 seconds of silence inside, and still one sentence"
 
 
-async def test_a_finished_sentence_is_acted_on_quickly(app):
+async def test_a_second_part_after_a_complete_one_belongs_to_it(app):
     await app.on_message({"t": "listen", "mode": "stay"})
-    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 5))
+    app.ear.reads = ["open Chrome", "open Chrome and open two tabs"]
+    await speak(app, *QUIET * 12, *VOICE * 6, *QUIET * 13, *VOICE * 8)
+    assert not sentences(app), "nothing is done while the user goes on"
+    await speak(app, *QUIET * 16)
+    assert len(sentences(app)) == 1
+
+
+@pytest.mark.parametrize("words,quiet", [("open the calculator", 15), ("stop", 6), ("pause the music", 6), ("close the", 30)])
+async def test_how_long_it_listens_before_it_acts(app, words, quiet):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    app.ear.reads = [words]
+    await speak(app, *QUIET * 12, *VOICE * 6, *QUIET * (quiet - 1))
     assert not sentences(app)
-    await speak(app, *tone(0.0005, 1))
-    assert len(sentences(app)) == 1, "0.6 seconds of silence are enough"
+    await speak(app, *QUIET)
+    assert len(sentences(app)) == 1
 
 
-async def test_an_unfinished_sentence_is_not_waited_for_forever(app):
+async def test_the_patience_can_be_chosen(app):
+    app.settings.values["LISTEN_PATIENCE"] = "2.5"
     await app.on_message({"t": "listen", "mode": "stay"})
-    app.ear.reads = ["and then"]
-    await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 27))
+    await speak(app, *QUIET * 12, *VOICE * 6, *QUIET * 24)
+    assert not sentences(app)
+    await speak(app, *QUIET)
     assert len(sentences(app)) == 1
 
 
@@ -164,7 +180,7 @@ async def test_the_backup_hears_one_sentence_after_the_other(app):
     app.ear.says = ["what is 6 times 7", "what is 9 plus 9"]
     await app.on_message({"t": "listen", "mode": "stay"})
     for _ in range(2):
-        await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 10))
+        await speak(app, *tone(0.0005, 12), *tone(0.03, 6), *tone(0.0005, 16))
         await asyncio.sleep(0.05)
     await until(lambda: len([e for e in app.events if e["t"] == "result"]) == 2)
     assert [e["text"] for e in app.events if e["t"] == "result"] == ["6 × 7 = 42", "9 + 9 = 18"] and app.staying
