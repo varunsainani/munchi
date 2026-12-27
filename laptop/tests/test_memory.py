@@ -158,6 +158,13 @@ async def test_music_conversation(talk):
     assert await talk("open it again") == "Playing lofi music number 3"
 
 
+async def test_close_both(talk):
+    await talk("play lofi music")
+    await talk("open wikipedia")
+    mine = talk.desk.add("My own work", "editor")
+    assert await talk("close both of them") == "Closed 2 windows" and list(talk.desk.open) == [mine.id]
+
+
 async def test_it_moves_on_with_the_conversation(talk):
     await talk("play lofi music")
     music = talk.desk.front

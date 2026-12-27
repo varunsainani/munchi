@@ -146,6 +146,19 @@ async def window(ctx, move: str, name: str = "") -> str:
             "maximise": f"{label} fills the screen"}.get(move, f"{label} is on the {move}")
 
 
+@action("Close every window Munchi opened, when the user says to close both, all or everything.")
+async def close_opened(ctx) -> str:
+    open_now = ctx.open_windows()
+    mine = [thing for thing in ctx.recent.things if thing.window in open_now]
+    if not mine:
+        raise Failed("I haven't opened anything that is still open.")
+    async with ctx.step("Close what I opened"):
+        for thing in mine:
+            ctx.desktop.close(thing.window)
+        await ctx.sleep(0.4)
+    return f"Closed {len(mine)} window{'s' if len(mine) != 1 else ''}"
+
+
 @action("Hide all windows and show the desktop.")
 async def show_desktop(ctx) -> str:
     async with ctx.step("Show the desktop"):

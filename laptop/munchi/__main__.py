@@ -1,4 +1,5 @@
 """munchi            start Munchi
+munchi mic        speak through the laptop's microphone instead of the phone
 munchi pair       show the QR code for the phone
 munchi phone      pair a phone plugged in by USB
 munchi chrome     sign in to websites in Munchi's own Chrome
@@ -26,7 +27,7 @@ from . import config
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "ready", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "ready", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
@@ -36,7 +37,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
-    {"run": lambda: run(settings, not args.no_bar), "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
+    {"run": lambda: run(settings, not args.no_bar), "mic": laptop_mic, "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
      "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
@@ -57,6 +58,15 @@ def pair(settings, new_key: bool) -> None:
     code.add_data(pair_link(settings))
     code.print_ascii(invert=True)
     print("Open Munchi on the phone and scan this. Don't share it: it gives control of this laptop.")
+
+
+def laptop_mic() -> None:
+    from .mic import main as talk
+
+    try:
+        asyncio.run(talk())
+    except KeyboardInterrupt:
+        pass
 
 
 def adb(*command: str) -> str:
@@ -212,7 +222,35 @@ def ready(settings) -> None:
     sys.exit(0 if asyncio.run(report(settings)) else 1)
 
 
+def guard() -> None:
+    """Stays outside and brings Munchi back if something kills it. In front of people that matters more than anything."""
+    import os
+    import signal
+
+    child, stopping = None, []
+
+    def stop(*_):
+        stopping.append(True)
+        if child and child.poll() is None:
+            child.terminate()
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    while True:
+        began = time.monotonic()
+        child = subprocess.Popen([sys.executable, "-X", "faulthandler", "-m", "munchi", *sys.argv[1:]], env={**os.environ, "MUNCHI_GUARDED": "1"})
+        code = child.wait()
+        if stopping or code >= 0:
+            sys.exit(max(code, 0))
+        logging.error("Munchi was killed (signal %s). Bringing it back.", -code)
+        time.sleep(0.3 if time.monotonic() - began > 10 else 3)
+
+
 def run(settings, with_bar: bool, one: str = "") -> None:
+    import os
+
+    if not one and not os.environ.get("MUNCHI_GUARDED"):
+        return guard()
     show, bar = (lambda event: None), None
     if with_bar:
         from . import fonts

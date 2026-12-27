@@ -76,6 +76,7 @@ SAID = [
     ("Who did I message today?", [("memory", {"day": "today", "only": "messages"})]),
     ("what did i do yesterday", [("memory", {"day": "yesterday"})]),
     ("undo that", [("undo_last", {})]),
+    ("How much battery do I have?", [("tell", {"what": "battery"})]),
     ("what time is it", [("tell", {"what": "time"})]),
     ("open the calculator and turn up the volume", [("open_app", {"name": "calculator"}), ("set_volume", {"change": "up"})]),
     # Messages
@@ -158,4 +159,5 @@ def test_names_that_sound_alike():
         assert likeness(heard, "Rafay Khan") >= 74, heard
         assert likeness(heard, "Sara") < 60, heard
     assert likeness("Sarah", "Sara") >= 74
+    assert likeness("baran", "Varun") >= 78 and likeness("Baroon", "Varun") >= 78 and likeness("Bilal", "Varun") < 60
     assert likeness("directly", "Rafay Khan") < 60

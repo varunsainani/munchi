@@ -11,7 +11,7 @@ import httpx
 
 from ..config import save_value
 from ..desktop import Window, launch
-from ..profiles import Profile, matching, profiles
+from ..profiles import Profile, closest, matching, profiles
 from ..recent import KIND_WORDS
 from .system import players, tell_player
 from .core import QUIET, WEB, Failed, action, choice, text
@@ -41,7 +41,13 @@ async def pick_profile(ctx, said: str) -> Profile:
     known = profiles()
     found = matching(said, known)
     if not found:
-        raise Failed(f"You don't have a Chrome profile called {said}.")
+        maybe = closest(said, known)
+        if not maybe:
+            raise Failed("I can't find your Chrome profiles.")
+        picked = await ctx.ask(f"I don't know the profile “{said}”. Which one?", [*(profile.label for profile in maybe), "None of these"])
+        if picked == len(maybe):
+            raise Failed("Okay, I left it.")
+        return maybe[picked]
     if len(found) == 1:
         return found[0]
     people = [profile.person for profile in found]

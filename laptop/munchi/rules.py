@@ -23,7 +23,7 @@ class Unsure:
 
 POLITE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|hello)\s+)?(?:munchi|munchie|munshi|monkey)?[\s,.!]*"
-    r"(?:(?:please|kindly|now|so|um+|uh+|can you|could you|will you|would you|i want you to|i want to|i need you to)[\s,]+)*", re.I)
+    r"(?:(?:please|kindly|now|so|um+|uh+|and|also|then|okay|ok|alright|well|can you|could you|will you|would you|i want you to|i want to|i need you to)[\s,]+)*", re.I)
 VERBS = (r"(?:open|launch|start|close|play|pause|set|turn|switch|change|search|google|send|write|make|take|lock|mute|unmute|"
          r"remind|show|tell me|check|click|press|bring|put|move|read|resume|go|increase|decrease|raise|lower|minimi[sz]e|maximi[sz]e|type|scroll|save|add|undo)")
 NEXT_TASK = re.compile(rf"[\s,.]+(?:and\s+then|and\s+also|then|and|also)\s+(?={VERBS}\b)", re.I)
@@ -304,15 +304,16 @@ RULES: list[tuple[str, object]] = [
     (r"(?:take|capture) (?:a |the )?screen ?shot(?: of .*)?|screen ?shot", lambda m: ("take_screenshot", {})),
     (r"(?:what(?:'s| is) the time|what time is it|tell me the time)(?: now)?", lambda m: ("tell", {"what": "time"})),
     (r"what(?:'s| is) (?:the |today's )?(?:date|day)(?: today)?|what day is it(?: today)?", lambda m: ("tell", {"what": "date"})),
-    (r"(?:(?:how much|what(?:'s| is)|check|tell me|show me)(?: the| my| about the)? )?battery(?: level| percentage| status| left| life)?(?: is)?(?: left| now| at)?", lambda m: ("tell", {"what": "battery"})),
+    (r"(?:(?:how much|what(?:'s| is)|check|tell me|show me)(?: the| my| about the)? )?battery(?: level| percentage| status| left| life)?(?: is| do i have| have i got)?(?: left| now| at)?", lambda m: ("tell", {"what": "battery"})),
     (r"(?:show|go to) (?:the |my )?desktop|(?:hide|minimi[sz]e) (?:all(?: the)?|everything|all windows|all the windows)", lambda m: ("show_desktop", {})),
     (r"undo (?:that|it|the last (?:one|change|thing|setting))|(?:put|change) it back", lambda m: ("undo_last", {})),
     # Windows
+    (r"close (?:both|all|everything|them|them all|all windows|both windows|the windows)(?: of (?:them|these|those))?(?: (?:that |which )?you(?:'ve| have)? open(?:ed)?)?(?: windows)?", lambda m: ("close_opened", {})),
     (r"(?P<v>close|minimi[sz]e|maximi[sz]e) (?:the |my )?(?P<n>.+?)(?: window| app)?",
      lambda m: ("window", {"move": m["v"].replace("z", "s"), **_which(m["n"])})
      if m["n"] not in ("tab", "this tab") and len(m["n"].split()) <= 4 else None),
-    (r"(?:put|move|place|snap) (?:the |my )?(?P<n>.+?)(?: window)? (?:on|to|onto) (?:the )?(?P<s>left|right)(?: side| half)?(?: of the screen)?",
-     lambda m: ("window", {"move": m["s"], **_which(m["n"])})),
+    (r"(?:(?:put|move|place|snap) )?(?:the |my )?(?P<n>.+?)(?: window)? (?:on|to|onto) (?:the )?(?P<s>left|right)(?: side| half)?(?: of the screen)?",
+     lambda m: ("window", {"move": m["s"], **_which(m["n"])}) if len(m["n"].split()) <= 4 else None),
     (rf"(?:bring|show)(?: me)? (?P<n>{IT}|the (?:video|music|song|page|website|app|document))(?: back| again| to the front| up| here)*|(?:go|switch) back to (?P<n2>{IT})",
      lambda m: ("window", {"move": "focus", **_which(m["n"] or m["n2"])})),
     (rf"make (?P<n>{IT}|the (?:video|page|window|app)) (?:full ?screen|bigger|big|fill the screen|larger)", lambda m: ("window", {"move": "maximise", **_which(m["n"])})),

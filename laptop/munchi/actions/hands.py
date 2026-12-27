@@ -132,11 +132,12 @@ async def fill_in(ctx, field: str, words: str, enter: str = "no") -> str:
 async def read_screen(ctx, question: str) -> str:
     window = await front(ctx)
     async with ctx.step("Read the window"):
-        _, words = await look(ctx, window)
+        await look(ctx, window)
+        _, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True)
         if len(words) < 20:
             raise Failed("There's no text here that I can read.")
     async with ctx.step("Work out the answer"):
-        answer = await ctx.brain.about_page(question, window.title, words)
+        answer = await ctx.brain.about_page(question, window.title, screen.about(question, words))
     ctx.page("On the screen", answer)
     return re.split(r"(?<=[.!?])\s", answer)[0][:140]
 

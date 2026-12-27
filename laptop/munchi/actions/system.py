@@ -264,9 +264,9 @@ def tell_player(player: Player, method: str) -> None:
 async def media(ctx, what: str) -> str:
     found = players()
     # "Pause" is about something that plays, and "play" about something that is paused.
-    fitting = [p for p in found if p.playing is (what != "play")] or found
+    fitting = [p for p in found if p.playing is (what != "play")] or (found if what in ("next", "previous") else [])
     if not fitting:
-        raise Failed("Nothing is playing right now.")
+        raise Failed("Nothing is playing right now." if what != "play" else "There's nothing to continue.")
     # Carry on with what Munchi played or paused last, not with an old video of the user's own.
     fitting.sort(key=lambda p: ctx.last_player != p.name)
     async with ctx.step(f"{what.capitalize()} it"):

@@ -11,7 +11,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from .words import likeness
+from rapidfuzz import fuzz
+
+from .words import likeness, skeleton
 
 CHROME = Path.home() / ".config/google-chrome"
 
@@ -34,16 +36,29 @@ def profiles(chrome: Path | None = None) -> list[Profile]:
     return [Profile(f, n, who, f"{n} ({who or f})" if shared[n] > 1 else n) for f, n, who in rows]
 
 
+def _clean(said: str) -> str:
+    said = re.sub(r"\b(?:my|the|google|chrome|profile|account|dot pk|dot com|dot)\b", " ", said.lower())
+    return re.sub(r"\s+", " ", said).strip()
+
+
+def closest(said: str, known: list[Profile], most: int = 4) -> list[Profile]:
+    """For a name that fits nothing: the profiles it might have been, most likely first."""
+    said = _clean(said)
+    return sorted(known, key=lambda p: -max(fuzz.partial_ratio(said, p.name.lower()), fuzz.partial_ratio(said, p.person.lower())))[:most]
+
+
 def matching(said: str, known: list[Profile]) -> list[Profile]:
     """The best match, or several when the words fit more than one."""
-    said = re.sub(r"\b(?:my|the|google|chrome|profile|account|dot pk|dot com|dot)\b", " ", said.lower())
-    said = re.sub(r"\s+", " ", said).strip()
+    said = _clean(said)
     if not said:
         return []
+    sound = skeleton(said.replace(" ", ""))
+    inside = [p for p in known if any(len(skeleton(part)) > 2 and skeleton(part) in sound for part in p.name.lower().split())]
     short = {p.folder: re.sub(r"\.(?:com|pk|org|net|edu)\b", "", p.name) for p in known}
     # The profile's own name counts first. The person behind it only helps when no name fits.
     by_name = [(max(likeness(said, short[p.folder]), likeness(said, p.name)), p) for p in known]
     by_both = [(max(likeness(said, p.person) - 1, likeness(said, f"{short[p.folder]} {p.person}")), p) for p in known]
     scored = by_name if max((score for score, _ in by_name), default=0) >= 78 else by_both
     best = max((score for score, _ in scored), default=0)
-    return [profile for score, profile in scored if score >= 78 and score >= best - 3]
+    found = [profile for score, profile in scored if score >= 78 and score >= best - 3]
+    return found or inside  # "my Varun" is sometimes heard as one word, like "Navaran"

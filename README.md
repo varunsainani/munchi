@@ -22,6 +22,8 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 | Day to day | "Set an alarm for six thirty AM", "add two thousand rupees udhaar for Ali", "who owes me money", "what did I do today" |
 | Other languages | "Send a message to Rafay in Tamil saying we are getting late", "tell Sara in Urdu that I will call her later" |
 | Your own Chrome | "Open YouTube in my work profile", "open my work profile" |
+| Follow-ups | "Pause it", "play another one", "put it on the left", "tell him I'm outside", "open that in my work profile", "close everything you opened" |
+| Anything on the screen | "Open Wikipedia and find the page about Lahore", "what does this page say about food", "click Compose", "open the calculator and work out 45 times 12" |
 | Control | "Stop", "undo that", "try again", "pause the video" |
 
 **Several at once.** Keep talking while Munchi works: "play lofi music", "send a message to Rafay", "open Wikipedia". Web pages and quiet jobs run side by side. Typing and windows wait their turn, so nothing lands in the wrong place.
@@ -31,12 +33,12 @@ These run at once, without an internet brain. With a free Gemini key, Munchi als
 ## How it stays safe
 
 - **Only your voice.** Munchi learns your voice in five sentences and ignores everyone else.
-- **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can't run commands of its own, delete files, pay, or touch passwords.
+- **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can press buttons in any window by their name, but never ones that delete, pay or sign out, and it never touches passwords. It can't run commands of its own.
 - **Its own Chrome.** Websites open in a normal Chrome window with Munchi's own profile. Your profiles are only opened when you name one, and never read or controlled.
 - **Wait, ask, or stop.** Two people called Rafay means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
 - **You can always stop it.** Tap the button, say "stop", or move the mouse.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
-- **Private.** Speech is recognised on the laptop. With a Gemini or Groq key, the text of harder commands and the names of your contacts are sent there, but never their numbers or addresses.
+- **Private.** Speech is recognised on the laptop. With a Gemini or Groq key, the text of harder commands, the names of your contacts and, when you ask about a window or let Munchi work in one, the text of that window are sent there. Numbers and addresses of contacts are not.
 
 ## Set it up
 
@@ -46,6 +48,7 @@ You need Ubuntu 24.04 with "Ubuntu on Xorg", Google Chrome, `xdotool` and `ffmpe
 ./setup.sh        # packages, speech models and the munchi command
 munchi            # start it
 munchi check      # see what is ready
+munchi ready      # run this just before presenting
 ```
 
 Build the app with `cd android && ./gradlew assembleDebug`, install it on the phone, then pair:
@@ -54,6 +57,10 @@ Build the app with `cd android && ./gradlew assembleDebug`, install it on the ph
 munchi phone      # phone plugged in by USB, with USB debugging on
 munchi pair       # or show a QR code to scan
 ```
+
+No phone at hand? `munchi mic` uses the laptop's microphone in its place. It is also a good spare during a presentation.
+
+To let Munchi press things inside your own Chrome profiles, run `munchi my-chrome` once and restart Chrome. `munchi my-chrome undo` takes it back.
 
 ### Optional parts
 

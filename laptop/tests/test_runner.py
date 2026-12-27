@@ -367,7 +367,7 @@ async def test_a_message_without_its_content_is_not_sent(munchi, meta, message, 
 
 @pytest.mark.parametrize("words,asks", [
     ("let Rafay know in Urdu that we are late", True), ("let Rafi know in Urdu that we are late", True),
-    ("let Rafay Khan know in Urdu that we are late", False), ("let Rafay Can know in Urdu that we are late", True),
+    ("let Rafay Khan know in Urdu that we are late", False), ("let Rafay Can know in Urdu that we are late", False),
 ])
 async def test_the_brain_never_chooses_between_two_people(munchi, meta, words, asks):
     reply = {"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Rafay Khan", "message": "ہمیں دیر ہو رہی ہے"}}]}

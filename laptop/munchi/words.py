@@ -93,9 +93,9 @@ def when(text: str, now: datetime | None = None) -> datetime | None:
 
 
 def skeleton(name: str) -> str:
-    """Consonants only, so 'Raffay', 'Rafay' and 'Rafi' look alike."""
+    """Consonants only, so 'Raffay', 'Rafay' and 'Rafi' look alike. V, W and B sound the same in many accents here."""
     name = re.sub(r"[^a-z ]", "", name.lower())
-    for a, b in (("ph", "f"), ("ck", "k"), ("q", "k"), ("c", "k"), ("z", "s"), ("w", "v"), ("sh", "s"), ("th", "t")):
+    for a, b in (("ph", "f"), ("ck", "k"), ("q", "k"), ("c", "k"), ("z", "s"), ("w", "v"), ("b", "v"), ("sh", "s"), ("th", "t")):
         name = name.replace(a, b)
     name = re.sub(r"(?<=\w)[aeiouyh]", "", name)
     return re.sub(r"(.)\1+", r"\1", name)
@@ -117,7 +117,7 @@ def likeness(said: str, name: str) -> float:
     if len(said_parts) == 1:
         sound = max(
             (fuzz.ratio(skeleton(said), skeleton(part)) * 0.6 + fuzz.ratio(said, part) * 0.4
-             for part in name_parts if skeleton(part) and said[0] == part[0]), default=0)
+             for part in name_parts if skeleton(part) and skeleton(said)[:1] == skeleton(part)[:1]), default=0)
     return max(whole, first, sound)
 
 

@@ -351,7 +351,7 @@ class Runner:
     @staticmethod
     def _maybe_more(words: str, last: str) -> bool:
         """Brains like to answer with the first step only. Worth asking again when something was just opened."""
-        opened = last in ("open_app", "open_website", "open_settings", "open_chrome_profile", "open_again", "window", "open_file", "click", "fill_in")
+        opened = last in ("open_app", "open_website", "open_settings", "open_chrome_profile", "open_again", "open_file", "click", "fill_in")
         return opened and bool(re.search(r"\b(?:and|then|after|so|to)\b|,", words, re.I))
 
     def _not_guessed(self, name: str, words: str) -> str:
@@ -399,7 +399,8 @@ class Runner:
                 self.store.remember(words, name, args, True, result)
                 job.now = ""
                 if not queue and job.by_brain and len(results) < MOST_ROUNDS and self._maybe_more(words, name):
-                    queue = await self.brain.what_is_left(words, results, self.recent.for_brain(words))
+                    more = await self.brain.what_is_left(words, results, self.recent.for_brain(words))
+                    queue = [call for call in more if call not in calls]  # doing it twice never helped anyone
                     calls = [*calls, *queue]
                     self._last = (words, calls)
                     job.left = ["", *(REGISTRY[n].uses if n in REGISTRY else QUIET for n, _ in queue)]

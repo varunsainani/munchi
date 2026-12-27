@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import platform
+import re
 import time
 from collections.abc import Callable
 
@@ -18,6 +19,7 @@ from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop, launch, run
 from .hear import Ear, to_float
 from .link import Link
+from .profiles import profiles
 from .runner import Runner
 from .store import Store
 
@@ -51,6 +53,7 @@ class Munchi:
 
     async def run(self) -> None:
         names = [n for c in self.settings.contacts for n in (c.name, *c.also)]
+        names += [n for p in profiles() for n in (re.sub(r"\.\w+$", "", p.name), p.person) if n]
         self.emit({"t": "state", "s": "starting"})
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
@@ -97,7 +100,8 @@ class Munchi:
         if kind == "hi":
             await self._welcome()
         elif self.ear is None:
-            await self.link.send({"t": "note", "text": "Munchi is still waking up"})
+            if kind in ("listen", "text"):
+                await self.link.send({"t": "missed", "text": "I'm just waking up. Try again in a moment."})
         elif kind == "listen":
             self._listen(learn=message.get("mode") == "learn")
         elif kind == "done":
@@ -200,7 +204,8 @@ class Munchi:
     async def _learn(self) -> None:
         clip = self.ear.take_raw()
         if clip is None or len(clip) < 16000 * 1.2:
-            self.emit({"t": "learn", "have": len(self.learning), "need": CLIPS_TO_LEARN, "again": True})
+            why = "I couldn't hear you. Hold the phone closer." if clip is None else "That was too short. Read the whole sentence."
+            self.emit({"t": "learn", "have": len(self.learning), "need": CLIPS_TO_LEARN, "again": True, "why": why})
             return
         self.learning.append(clip)
         if len(self.learning) >= CLIPS_TO_LEARN:

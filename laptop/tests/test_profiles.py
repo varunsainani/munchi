@@ -17,7 +17,7 @@ def known(tmp_path):
 @pytest.mark.parametrize("said,folders", [
     ("work", ["Profile 14"]), ("my Work", ["Profile 14"]), ("Bilal", ["Profile 25"]), ("campus bilal", ["Profile 25"]),
     ("campus", ["Profile 1", "Profile 25", "Profile 28"]), ("kampus", ["Profile 1", "Profile 25", "Profile 28"]),
-    ("client", ["Profile 20"]), ("nadia example", ["Default"]), ("banana", []), ("", []),
+    ("client", ["Profile 20"]), ("nadia example", ["Default"]), ("banana", []), ("", []), ("banadia", ["Default"]),
 ])
 def test_profile_by_name(known, said, folders):
     assert [p.folder for p in matching(said, known)] == folders

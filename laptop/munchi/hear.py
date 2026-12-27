@@ -30,7 +30,10 @@ SHORTEST = RATE // 4
 SPEECH = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 CLEANER = "sherpa-onnx-voxlock-int8"
 SPEAKER = "3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"
-ALWAYS_LISTEN_FOR = ("Munchi", "WhatsApp", "YouTube", "udhaar", "do not disturb", "screenshot")
+ALWAYS_LISTEN_FOR = (
+    "Munchi", "WhatsApp", "YouTube", "udhaar", "do not disturb", "screenshot", "Wikipedia", "qawwali", "Pakistan", "Karachi", "Lahore", "Islamabad",
+    "Hyderabad", "Peshawar", "Quetta", "Multan", "Sindh", "Punjab", "Urdu", "Sindhi", "Tamil",
+)
 
 
 @dataclass
@@ -43,6 +46,15 @@ class Heard:
 
 def to_float(pcm: bytes) -> np.ndarray:
     return np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
+
+
+def describe(audio: np.ndarray) -> str:
+    """For the log: how long and how loud, never what was said."""
+    if not len(audio):
+        return "no sound arrived"
+    blocks = audio[: max(len(audio) // 320, 1) * 320]
+    levels = np.sqrt((blocks[: len(blocks) // 320 * 320].reshape(-1, 320) ** 2).mean(axis=1)) if len(blocks) >= 320 else np.array([0.0])
+    return f"{len(audio) / RATE:.1f} s, loudest {np.abs(audio).max():.3f}, speech level {np.percentile(levels, 95):.4f}, background {np.percentile(levels, 10):.4f}"
 
 
 def loud_enough(audio: np.ndarray) -> bool:
@@ -199,6 +211,7 @@ class Ear:
     def take_raw(self) -> np.ndarray | None:
         """The untouched recording, used to learn the owner's voice."""
         raw = np.concatenate(self._raw) if self._raw else np.empty(0, np.float32)
+        log.info("recording: %s", describe(raw))
         self.cancel()
         return raw if loud_enough(raw) else None
 
@@ -208,6 +221,7 @@ class Ear:
             self._partials = None
         loop = asyncio.get_running_loop()
         raw = np.concatenate(self._raw) if self._raw else np.empty(0, np.float32)
+        log.info("recording: %s", describe(raw))
         if not loud_enough(raw):
             self.cancel()
             return Heard("", True, 0, raw)

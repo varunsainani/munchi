@@ -314,7 +314,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
                 if (m.optBoolean("done")) show(Mood.Done, "I know your voice now")
                 else {
                     own = Mood.Idle
-                    ownNote = if (m.optBoolean("again")) "That was too short. Read the whole sentence." else ""
+                    ownNote = m.optString("why")
                 }
             }
         }
