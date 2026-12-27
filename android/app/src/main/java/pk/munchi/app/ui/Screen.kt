@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -122,7 +123,9 @@ private fun Home(model: MunchiModel, dye: Dye, open: (Page) -> Unit) {
     val view = LocalView.current
     LaunchedEffect(model.micOn) { view.keepScreenOn = model.micOn }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp)) {
-        val band = min(maxWidth * 0.8f, maxHeight * 0.4f)
+        // A question needs room for its words and both answers.
+        val asking = model.mood == Mood.Asking
+        val band by animateDpAsState(min(maxWidth * (if (asking) 0.42f else 0.8f), maxHeight * (if (asking) 0.2f else 0.4f)), label = "band")
         Column(Modifier.fillMaxSize().padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(30.dp))
             Text("Munchi", style = Type.name, color = dye.words)
