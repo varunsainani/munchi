@@ -31,9 +31,9 @@ for name in ("style.css", "page.js", "icon.svg", "privacy.html", "404.html"):
 for name in ("pictures", "fonts"):
     shutil.copytree(HERE / name, OUT / name)
 
-# Cloudflare Pages: only the installer needs the small program, everything else is plain files.
+# Cloudflare Pages: only the installer and the form need the small program, everything else is plain files.
 shutil.copy(HERE / "worker.js", OUT / "_worker.js")
-(OUT / "_routes.json").write_text(json.dumps({"version": 1, "include": ["/download/Munchi-Setup.exe"], "exclude": []}))
+(OUT / "_routes.json").write_text(json.dumps({"version": 1, "include": ["/download/Munchi-Setup.exe", "/ask"], "exclude": []}))
 
 setup, apk = (HERE.parent / "Munchi-Setup.exe").read_bytes(), (HERE.parent / "Munchi.apk").read_bytes()
 shutil.copy(HERE.parent / "Munchi.apk", OUT / "download/Munchi.apk")
@@ -53,7 +53,7 @@ for mark, value in {
 assert "{{" not in page
 (OUT / "index.html").write_text(page, encoding="utf-8")
 (OUT / "_headers").write_text("""/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
