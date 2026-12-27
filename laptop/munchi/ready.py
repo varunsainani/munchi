@@ -30,12 +30,9 @@ async def report(settings) -> bool:
     print("\nThe laptop")
     x11 = os.environ.get("XDG_SESSION_TYPE", "x11") == "x11"
     add(GOOD if x11 else BAD, "Desktop session", "Log out and choose “Ubuntu on Xorg” on the login screen.")
-    from .hear import CLEANER, SPEAKER, SPEECH
+    from .hear import SPEECH
 
-    models = all((config.MODELS_DIR / m).exists() for m in (SPEECH, SPEAKER, CLEANER))
-    add(GOOD if models else BAD, "Speech models", "Run ./setup.sh again.")
-    learned = (config.CONFIG_DIR / "voiceprint.npz").exists()
-    add(GOOD if learned else WEAK, "Your voice is learned" if learned else "Your voice is not learned, so anyone can give commands", "In the app: Teach Munchi your voice.")
+    add(GOOD if (config.MODELS_DIR / SPEECH).exists() else BAD, "Speech model", "Run ./setup.sh again.")
     for supply in Path("/sys/class/power_supply").glob("BAT*"):
         level, state = int((supply / "capacity").read_text()), (supply / "status").read_text().strip()
         plugged = state != "Discharging"

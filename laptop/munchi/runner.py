@@ -24,7 +24,7 @@ from .actions.core import QUIET, SCREEN
 from .brain import Brain
 from .config import Settings
 from .recent import HIM, Recent
-from .rules import Unsure, read, tidy
+from .rules import Unsure, not_ours, read, tidy
 from .store import Store
 
 log = logging.getLogger("munchi.runner")
@@ -329,6 +329,8 @@ class Runner:
                 raise Failed("There's nothing to try again.")
             return again[1]
         found = self._read(job.words)
+        if not found and (why := not_ours(job.words)):
+            raise Failed(why)
         if isinstance(found, Unsure):
             return found.options[await self.ask(job, found.question, [label for label, _ in found.options])][1]
         if found and self._possible(found):
@@ -351,7 +353,9 @@ class Runner:
     @staticmethod
     def _maybe_more(words: str, last: str) -> bool:
         """Brains like to answer with the first step only. Worth asking again when something was just opened."""
-        opened = last in ("open_app", "open_website", "open_settings", "open_chrome_profile", "open_again", "open_file", "click", "fill_in")
+        opened = last in ("open_app", "open_website", "open_settings", "open_chrome_profile", "open_again", "open_file", "click", "fill_in", "calculate")
+        if last in ("search", "search_site"):  # "find it on Google and tell me how long it takes" isn't answered by a list of links
+            return bool(re.search(r"\b(?:and|then)\b.*\b(?:tell|read|say|explain|summari[sz]e|open|play|what|how|who|when|which|compare)\b", words, re.I))
         return opened and bool(re.search(r"\b(?:and|then|after|so|to)\b|,", words, re.I))
 
     def _not_guessed(self, name: str, words: str) -> str:
@@ -406,7 +410,7 @@ class Runner:
                     job.left = ["", *(REGISTRY[n].uses if n in REGISTRY else QUIET for n, _ in queue)]
                 job.left.pop(0)
                 await self._tell_others()
-            ok, result = True, ". ".join(dict.fromkeys(results))
+            ok, result = True, in_short(results)
         except asyncio.CancelledError:
             result = job.why_stopped
         except (Failed, Stopped) as error:
@@ -427,8 +431,14 @@ class Runner:
         return ok
 
 
+def in_short(results: list[str]) -> str:
+    """'Files is open' says nothing new next to 'Files is on the left'."""
+    results = list(dict.fromkeys(results))
+    return ". ".join(r for r in results if not (r.endswith(" is open") and any(o != r and o.startswith(r.removesuffix("open")) for o in results)))
+
+
 def as_spoken(name: str, words: str) -> str:
-    """Undoes a guess by the brain. If the user only said "Rafay", then "Rafay Khan" was not theirs to choose."""
+    """Undoes a guess by the brain. If the user only said "Zohaib", then "Zohaib Khan" was not theirs to choose."""
     from .words import likeness
 
     said = re.findall(r"[^\W\d_]+", words)

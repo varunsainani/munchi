@@ -119,7 +119,7 @@ def contact(args) -> None:
 
     name = " ".join(args.words).strip()
     if not name or not (args.whatsapp or args.email):
-        sys.exit('Example: munchi contact "Rafay Khan" --whatsapp 923001234567 --email rafay@example.com')
+        sys.exit('Example: munchi contact "Zohaib Khan" --whatsapp 923001234567 --email zohaib@example.com')
     config.save_contact(config.Contact(name, re.sub(r"\D", "", args.whatsapp), args.email.strip()))
     print(f"Saved {name}. Restart Munchi to use it.")
 
@@ -203,11 +203,10 @@ def key(words: list[str]) -> None:
 
 
 def check(settings) -> None:
-    from .hear import CLEANER, SPEAKER, SPEECH
+    from .hear import SPEECH
 
     rows = [
-        ("Speech model", (config.MODELS_DIR / SPEECH).exists()), ("Voice check model", (config.MODELS_DIR / SPEAKER).exists()),
-        ("Voice cleaning model", (config.MODELS_DIR / CLEANER).exists()), ("Your voice learned", (config.CONFIG_DIR / "voiceprint.npz").exists()),
+        ("Speech model", (config.MODELS_DIR / SPEECH).exists()),
         ("Relay address", settings.has("RELAY_URL")), ("Gemini key", settings.has("GEMINI_API_KEY")), ("Groq backup key", settings.has("GROQ_API_KEY")),
         ("WhatsApp", settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID")), ("Email", settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD")),
         (f"Contacts ({len(settings.contacts)})", bool(settings.contacts))]

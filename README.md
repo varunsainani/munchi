@@ -17,35 +17,35 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 |---|---|
 | Settings | "Open settings and change my desktop theme", "set the volume to 50 percent", "turn on do not disturb", "change my wallpaper" |
 | Apps and windows | "Open the calculator", "move files to the left side", "close this window", "open my resume file", "take a screenshot" |
-| Web | "Play lofi music on YouTube", "search Google for Karachi weather", "open Wikipedia" |
-| Messages | "Send a WhatsApp message to Rafay saying we are getting late", "send an email to Sara saying I will be ten minutes late" |
+| Web | "Play lofi music on YouTube", "search Google for Karachi weather", "open Wikipedia and look for Lahore", "open GitHub in my work profile" |
+| Messages | "Send a WhatsApp message to Zohaib saying we are getting late", "send an email to Sara saying I will be ten minutes late" |
 | Day to day | "Set an alarm for six thirty AM", "add two thousand rupees udhaar for Ali", "who owes me money", "what did I do today" |
-| Other languages | "Send a message to Rafay in Tamil saying we are getting late", "tell Sara in Urdu that I will call her later" |
+| Other languages | "Send a message to Zohaib in Tamil saying we are getting late", "tell Sara in Urdu that I will call her later" |
 | Your own Chrome | "Open YouTube in my work profile", "open my work profile" |
 | Follow-ups | "Pause it", "play another one", "put it on the left", "tell him I'm outside", "open that in my work profile", "close everything you opened" |
 | Anything on the screen | "Open Wikipedia and find the page about Lahore", "what does this page say about food", "click Compose", "open the calculator and work out 45 times 12" |
 | Control | "Stop", "undo that", "try again", "pause the video" |
 
-**Several at once.** Keep talking while Munchi works: "play lofi music", "send a message to Rafay", "open Wikipedia". Web pages and quiet jobs run side by side. Typing and windows wait their turn, so nothing lands in the wrong place.
+**Several at once.** Keep talking while Munchi works: "play lofi music", "send a message to Zohaib", "open Wikipedia". Web pages and quiet jobs run side by side. Typing and windows wait their turn, so nothing lands in the wrong place.
 
 These run at once, without an internet brain. With a free Gemini key, Munchi also understands harder requests and can write letters and emails.
 
 ## How it stays safe
 
-- **Only your voice.** Munchi learns your voice in five sentences and ignores everyone else.
+- **Only your phone.** Munchi takes commands only from a phone that was paired with this laptop. Whoever holds it can speak, with nothing to set up.
 - **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can press buttons in any window by their name, but never ones that delete, pay or sign out, and it never touches passwords. It can't run commands of its own.
 - **Its own Chrome.** Websites open in a normal Chrome window with Munchi's own profile. Your profiles are only opened when you name one, and never read or controlled.
-- **Wait, ask, or stop.** Two people called Rafay means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
+- **Wait, ask, or stop.** Two people called Zohaib means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
 - **You can always stop it.** Tap the button, say "stop", or move the mouse.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
-- **Private.** Speech is recognised on the laptop. With a Gemini or Groq key, the text of harder commands, the names of your contacts and, when you ask about a window or let Munchi work in one, the text of that window are sent there. Numbers and addresses of contacts are not.
+- **Private.** The laptop can recognise speech by itself. With a Gemini or Groq key, the recording of each command is also sent to Groq or Google, because they hear accents and names better. `HEAR_ONLINE=no` in the settings keeps all sound on the laptop. With a Gemini or Groq key, the text of harder commands, the names of your contacts and, when you ask about a window or let Munchi work in one, the text of that window are sent there. Numbers and addresses of contacts are not.
 
 ## Set it up
 
 You need Ubuntu 24.04 with "Ubuntu on Xorg", Google Chrome, `xdotool` and `ffmpeg`.
 
 ```bash
-./setup.sh        # packages, speech models and the munchi command
+./setup.sh        # packages, speech model and the munchi command
 munchi            # start it
 munchi check      # see what is ready
 munchi ready      # run this just before presenting
@@ -72,7 +72,7 @@ Everything goes in `~/.config/munchi/munchi.env`, which stays on your laptop. Ad
 | Harder commands | A free Gemini key, and a free Groq key as a backup. Several models are tried in turn, because free ones are sometimes busy |
 | WhatsApp | A Meta developer app with its test number: `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. The person must message that number first, then Munchi can write to them for 24 hours |
 | Email | `GMAIL_ADDRESS` and a 16 letter app password in `GMAIL_APP_PASSWORD` |
-| People | `munchi contact "Rafay Khan" --whatsapp 923001234567 --email rafay@example.com` |
+| People | `munchi contact "Zohaib Khan" --whatsapp 923001234567 --email zohaib@example.com` |
 
 ## Inside
 
@@ -89,6 +89,6 @@ cd android && ./gradlew testDebugUnitTest    # phone
 
 ## Built with
 
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (speech to text), [VoxLock](https://github.com/arbazsiddiqui/voxlock) (removes other voices) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) (checks who is speaking). The typefaces are Rozha One and Anek Latin, under the Open Font License.
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) runs [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), which turns speech into text. The typefaces are Rozha One and Anek Latin, under the Open Font License.
 
 Not ready yet: spoken Urdu, the band itself, and calendar events.

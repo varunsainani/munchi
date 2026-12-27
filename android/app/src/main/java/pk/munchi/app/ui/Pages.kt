@@ -126,13 +126,9 @@ fun SettingsPage(model: MunchiModel, close: () -> Unit) = Paper("Settings", clos
         val laptop = model.laptop
         if (laptop != null) {
             Text(laptop.name.ifEmpty { "Your laptop" }, style = Type.firm, color = Madder, modifier = Modifier.padding(top = 8.dp))
-            Fact("Your voice", if (laptop.knowsVoice) "Learned" else "Not learned yet")
             Fact("Harder commands", if (laptop.hasBrain) "On" else "Needs a Gemini key")
             Fact("WhatsApp", if (laptop.hasWhatsApp) "Ready" else "Not set up")
             Fact("Email", if (laptop.hasEmail) "Ready" else "Not set up")
-            Spacer(Modifier.height(16.dp))
-            BigButton(if (laptop.knowsVoice) "Teach my voice again" else "Teach Munchi my voice", Marigold, Ink) { close(); model.startLearning() }
-            if (laptop.knowsVoice) Plain("Listen to anyone") { model.forgetVoice() }
         }
         var sure by remember { mutableStateOf(false) }
         Plain(if (sure) "Tap again to unpair this laptop" else "Unpair this laptop") { if (sure) { close(); model.unpair() } else sure = true }

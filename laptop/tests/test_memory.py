@@ -6,6 +6,7 @@ import httpx
 import pytest
 from test_runner import PEOPLE, Meta, last, meta, munchi  # noqa: F401
 
+from munchi import screen
 from munchi.actions import web
 from munchi.actions.core import Failed
 from munchi.desktop import Window
@@ -113,8 +114,12 @@ def talk(munchi, monkeypatch):  # noqa: F811
     munchi.profiles_used = []
 
     class Browser:
+        refused = set()
+
         async def show(self, ctx, url, fresh=False):
             return desk.add(url)
+
+    monkeypatch.setattr(screen, "tabs", lambda pid, title: (1, title))  # each page has a window of its own
 
     async def in_profile(ctx, profile, url=""):
         munchi.profiles_used.append(profile.label)
@@ -193,7 +198,7 @@ async def test_profile_conversation(talk):
 
 async def test_people_conversation(talk, meta):  # noqa: F811
     assert "Who do you mean" in await talk("tell him I am outside")
-    await talk("send a message to Rafay Ahmed saying we are late")
+    await talk("send a message to Zohaib Ahmed saying we are late")
     await talk("tell him that I am outside")
     await talk("send the same message to Sara")
     await talk("tell her to hurry")
@@ -206,10 +211,10 @@ async def test_the_brain_is_told_what_happened_and_may_use_him(talk, meta):  # n
 
     def answer(request: httpx.Request):
         seen.append(json.loads(request.content)["input"][0]["text"])
-        return httpx.Response(200, json={"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Rafay Ahmed", "message": "is he coming"}}]})
+        return httpx.Response(200, json={"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Zohaib Ahmed", "message": "is he coming"}}]})
 
     await talk("play lofi music")
-    await talk("send a message to Rafay Ahmed saying hi")
+    await talk("send a message to Zohaib Ahmed saying hi")
     talk.munchi.settings.values |= {"GEMINI_API_KEY": "a"}
     talk.munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     await talk("ask him if he is coming tonight")

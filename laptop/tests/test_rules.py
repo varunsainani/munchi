@@ -5,7 +5,7 @@ import pytest
 from munchi.rules import Unsure, read
 from munchi.words import digits, likeness, when
 
-PEOPLE = ["Rafay Khan", "Rafay Ahmed", "Sara", "Ali", "Supplier"]
+PEOPLE = ["Zohaib Khan", "Zohaib Ahmed", "Sara", "Ali", "Supplier"]
 
 SAID = [
     ("Open settings and change my desktop theme to light.", [("set_theme", {"mode": "light"})]),
@@ -32,6 +32,34 @@ SAID = [
     ("write lofi music in the search box", [("fill_in", {"field": "search", "words": "lofi music", "enter": "yes"})]),
     ("what's on my screen", [("read_screen", {"question": "what's on my screen"})]),
     ("summarise this page", [("read_screen", {"question": "summarise this page"})]),
+    ("Open Wikipedia and find a page about Lahore.", [("search_site", {"site": "wikipedia", "query": "lahore"})]),
+    ("open wikipedia and search lahore", [("search_site", {"site": "wikipedia", "query": "lahore"})]),
+    ("open daraz and look for wireless earbuds", [("search_site", {"site": "daraz", "query": "wireless earbuds"})]),
+    ("Search Daris for a cheap mobile cover.", [("search_site", {"site": "daraz", "query": "cheap mobile cover"})]),
+    ("search Dara's for a cheap mobile cover", [("search_site", {"site": "daraz", "query": "cheap mobile cover"})]),
+    ("find python projects on github", [("search_site", {"site": "github", "query": "python projects"})]),
+    ("search daraz for a school bag in my work profile", [("search_site", {"site": "daraz", "query": "school bag", "profile": "work"})]),
+    ("open youtube and search for physics lectures", [("search", {"query": "physics lectures", "where": "youtube"})]),
+    ("what is 45 times 12", [("calculate", {"expression": "45 * 12"})]),
+    ("open the calculator and work out 45 times 12", [("calculate", {"expression": "45 * 12", "show": "yes"})]),
+    ("open wikipedia in my campus profile and look for mohenjo daro", [("search_site", {"site": "wikipedia", "query": "mohenjo daro", "profile": "campus"})]),
+    ("Open GitHub in my work profile and search for speech recognition.", [("search_site", {"site": "github", "query": "speech recognition", "profile": "work"})]),
+    ("open my campus profile and go to google drive", [("open_website", {"site": "google drive", "profile": "campus"})]),
+    ("open my work profile and search daraz for a kettle", [("search_site", {"site": "daraz", "query": "kettle", "profile": "work"})]),
+    ("open imdb and look for The Message", [("search_site", {"site": "imdb", "query": "The Message"})]),
+    ("write a note that the lab report is due on Monday", [("note", {"words": "the lab report is due on Monday"})]),
+    ("note down that the plumber comes at five", [("note", {"words": "the plumber comes at five"})]),
+    ("what did I note about the lab report", [("read_notes", {"about": "the lab report"})]),
+    ("read my notes", [("read_notes", {})]),
+    ("Post everything you opened.", [("close_opened", {})]),
+    ("now close everything you opened", [("close_opened", {})]),
+    ("The screen is too dark.", [("set_brightness", {"change": "up"})]),
+    ("it's too bright", [("set_brightness", {"change": "down"})]),
+    ("it is too loud", [("set_volume", {"change": "down"})]),
+    ("the music is way too quiet", [("set_volume", {"change": "up"})]),
+    ("make the screen a little brighter", [("set_brightness", {"change": "up"})]),
+    ("make it a bit quieter", [("set_volume", {"change": "down"})]),
+    ("switch to dark mode", [("set_theme", {"mode": "dark"})]),
     ("turn bluetooth off", [("switch", {"what": "bluetooth", "state": "off"})]),
     ("turn off the wi-fi", [("switch", {"what": "wifi", "state": "off"})]),
     ("Open the calculator", [("open_app", {"name": "calculator"})]),
@@ -52,7 +80,7 @@ SAID = [
     ("play One Direction", [("play_video", {"query": "One Direction"})]),
     ("open the letter three file", [("open_file", {"name": "letter three"})]),
     ("type Hello class, this is Munchi.", [("type_text", {"words": "Hello class, this is Munchi."})]),
-    ("Search Google for the best laptops", [("search", {"query": "the best laptops", "where": "google"})]),
+    ("Search Google for the best laptops", [("search", {"query": "best laptops", "where": "google"})]),
     ("search for Karachi weather", [("search", {"query": "Karachi weather", "where": "google"})]),
     ("Close this window", [("window", {"move": "close"})]),
     ("minimize chrome", [("window", {"move": "minimise", "name": "chrome"})]),
@@ -80,15 +108,15 @@ SAID = [
     ("what time is it", [("tell", {"what": "time"})]),
     ("open the calculator and turn up the volume", [("open_app", {"name": "calculator"}), ("set_volume", {"change": "up"})]),
     # Messages
-    ("Send a WhatsApp message to Rafay saying we are getting late, where are you?",
-     [("send_whatsapp", {"to": "Rafay", "message": "we are getting late, where are you?"})]),
-    ('open WP and send msg to Rafay "hi rafay we are getting late where are you?"',
-     [("send_whatsapp", {"to": "Rafay", "message": "hi rafay we are getting late where are you?"})]),
-    ("Open WhatsApp and send a message to Rafay that the meeting is at 9 and bring the charger",
-     [("send_whatsapp", {"to": "Rafay", "message": "the meeting is at 9 and bring the charger"})]),
+    ("Send a WhatsApp message to Zohaib saying we are getting late, where are you?",
+     [("send_whatsapp", {"to": "Zohaib", "message": "we are getting late, where are you?"})]),
+    ('open WP and send msg to Zohaib "hi zohaib we are getting late where are you?"',
+     [("send_whatsapp", {"to": "Zohaib", "message": "hi zohaib we are getting late where are you?"})]),
+    ("Open WhatsApp and send a message to Zohaib that the meeting is at 9 and bring the charger",
+     [("send_whatsapp", {"to": "Zohaib", "message": "the meeting is at 9 and bring the charger"})]),
     ("tell Sara I will call her later", [("send_whatsapp", {"to": "Sara", "message": "I will call her later"})]),
     ("message Ali on WhatsApp saying okay", [("send_whatsapp", {"to": "Ali", "message": "okay"})]),
-    ("send Rafay a message saying hello", [("send_whatsapp", {"to": "Rafay", "message": "hello"})]),
+    ("send Zohaib a message saying hello", [("send_whatsapp", {"to": "Zohaib", "message": "hello"})]),
     ("Send an email to Sarah saying I will be ten minutes late.", [("send_email", {"to": "Sarah", "message": "I will be ten minutes late"})]),
 ]
 
@@ -107,9 +135,9 @@ def test_command(said, wanted):
 
 @pytest.mark.parametrize("said", [
     "tell me a joke", "write a letter to my teacher asking for leave", "what is the capital of France", "make my laptop faster",
-    "book a flight to Lahore", "send a message to Rafay in Tamil saying we are late", "tell Sara in Urdu that I will call her later",
-    "Send a message to Rafay and Tamil saying, We are getting late. Where are you?",
-    "send Rafay a message saying we are getting late in Roman Urdu", "send an Urdu message to Ali saying happy birthday", "open the thing that I was using last week for the project", "send a message", "",
+    "book a flight to Lahore", "send a message to Zohaib in Tamil saying we are late", "tell Sara in Urdu that I will call her later",
+    "Send a message to Zohaib and Tamil saying, We are getting late. Where are you?",
+    "send Zohaib a message saying we are getting late in Roman Urdu", "send an Urdu message to Ali saying happy birthday", "open the thing that I was using last week for the project", "send a message", "",
 ])
 def test_hard_ones_go_to_the_brain(said):
     assert read(said, PEOPLE) is None
@@ -121,10 +149,10 @@ def test_a_language_inside_the_message_stays_in_the_message():
 
 
 def test_second_task_after_a_message_is_never_sent_by_mistake():
-    found = read("send a message to Rafay saying I'm on my way and open YouTube", PEOPLE)
+    found = read("send a message to Zohaib saying I'm on my way and open YouTube", PEOPLE)
     assert isinstance(found, Unsure)
-    assert found.options[0][1] == [("send_whatsapp", {"to": "Rafay", "message": "I'm on my way"}), ("open_website", {"site": "YouTube"})]
-    assert found.options[1][1] == [("send_whatsapp", {"to": "Rafay", "message": "I'm on my way and open YouTube"})]
+    assert found.options[0][1] == [("send_whatsapp", {"to": "Zohaib", "message": "I'm on my way"}), ("open_website", {"site": "YouTube"})]
+    assert found.options[1][1] == [("send_whatsapp", {"to": "Zohaib", "message": "I'm on my way and open YouTube"})]
 
 
 NOON = datetime(2026, 12, 27, 15, 0)
@@ -155,9 +183,9 @@ def test_numbers():
 
 
 def test_names_that_sound_alike():
-    for heard in ("Rafay", "Rafi", "Rafae", "Raffay", "Rafai"):
-        assert likeness(heard, "Rafay Khan") >= 74, heard
+    for heard in ("Zohaib", "Zohab", "Zoheib", "Zohaaib", "Zohayb"):
+        assert likeness(heard, "Zohaib Khan") >= 74, heard
         assert likeness(heard, "Sara") < 60, heard
     assert likeness("Sarah", "Sara") >= 74
     assert likeness("baran", "Varun") >= 78 and likeness("Baroon", "Varun") >= 78 and likeness("Bilal", "Varun") < 60
-    assert likeness("directly", "Rafay Khan") < 60
+    assert likeness("directly", "Zohaib Khan") < 60

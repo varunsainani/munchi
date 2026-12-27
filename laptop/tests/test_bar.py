@@ -54,13 +54,13 @@ def test_a_finished_big_job_gives_its_place_to_one_still_running(bar):
 
 
 def test_a_question_takes_the_big_bar_and_stays_while_answering(bar):
-    spoken(bar, 1, "send hi to Rafay")
+    spoken(bar, 1, "send hi to Zohaib")
     spoken(bar, 2, "open files")
-    bar._apply({"t": "ask", "id": 1, "q": "Which Rafay?", "options": ["Khan", "Ahmed"], "j": 1})
-    assert bar.model.question == "Which Rafay?" and bar.model.state == "asking"
+    bar._apply({"t": "ask", "id": 1, "q": "Which Zohaib?", "options": ["Khan", "Ahmed"], "j": 1})
+    assert bar.model.question == "Which Zohaib?" and bar.model.state == "asking"
     bar._apply({"t": "state", "s": "listening"})
     bar._apply({"t": "partial", "text": "the second"})
-    assert bar.model.question == "Which Rafay?" and bar.model.state == "asking"
+    assert bar.model.question == "Which Zohaib?" and bar.model.state == "asking"
     bar._apply({"t": "ask_done", "id": 1, "j": 1})
     assert bar.model.state == "working"
 

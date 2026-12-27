@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 
 from .. import screen
 from ..desktop import Window
+from ..profiles import may_work_in
 from ..screen import Item
+from ..words import first_sentence
 from .core import SCREEN, Failed, action, choice, text
+from .pages import HUMAN, NeedsHuman
 
 NEVER = re.compile(
     r"\b(?:delete|remove|erase|trash|discard|wipe|format|uninstall|buy|purchase|pay|checkout|check out|place (?:your )?order|order now|withdraw|transfer|"
     r"donate|add card|deactivate|close (?:my )?account|log ?out|sign ?out|unsubscribe|empty (?:bin|trash))\b", re.I)
 SENDS = re.compile(r"^(?:send|post|publish|share|tweet|reply all|submit)\b", re.I)
 MAY_SEND = re.compile(r"\b(?:send|post|publish|share|tweet|reply|submit|message|mail|email|write to|tell|comment)\b", re.I)
-HUMAN = re.compile(r"verify (?:that )?you(?:'re| are) (?:a )?human|i'm not a robot|are you a robot|captcha|unusual traffic|needs a human touch|press (?:and|&) hold", re.I)
+NOT_THERE = re.compile(r"\b(?:not|n't|no)\b.{0,30}\b(?:contain|mention|provide|provided|information|include|list|say|specify|specified|show)", re.I)
 SCREEN_TOO_DARK = 9  # fewer things than this in a Chrome window means its pages are hidden from us
 
 
@@ -25,20 +29,38 @@ async def front(ctx) -> Window:
         raise Failed("No window is open.")
     if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", window.app):
         raise Failed("The terminal is in front, and I don't work in there. Open the window you mean first.")
-    return next((w for w in ctx.desktop.windows() if w.id == window.id), window)
+    window = next((w for w in ctx.desktop.windows() if w.id == window.id), window)
+    if "google-chrome" in window.app and "munchi" not in window.app:
+        opened = next((t for t in ctx.recent.things if t.window == window.id), None)
+        label = opened.details.get("profile", "") if opened else ""
+        # Only windows Munchi opened itself are known to belong to a profile the user allowed.
+        if not label:
+            raise Failed("I only work in Chrome windows I opened myself. Tell me the page and the profile.")
+        if not may_work_in(ctx.settings.get("HANDS_PROFILES"), label):
+            raise Failed(f"I may open pages in the {label} profile, but not press things or read there.")
+    return window
 
 
-async def look(ctx, window: Window) -> tuple[list[Item], str]:
+async def look(ctx, window: Window, just_opened: bool = False) -> tuple[list[Item], str]:
     items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
     for _ in range(12):  # a page that has just opened describes itself a moment later
         if len(items) >= SCREEN_TOO_DARK or "chrome" not in window.app:
             break
         await ctx.sleep(0.4)
         items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
+    opened = next((t for t in ctx.recent.things if t.window == window.id), None)
+    for _ in range(4):  # shops and the like fill in their results after the page has opened
+        if "chrome" not in window.app or not (just_opened or opened and time.time() - opened.at < 12):
+            break
+        size = len(words)
+        await ctx.sleep(0.35)
+        items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
+        if size > 200 and abs(len(words) - size) < size * 0.05:
+            break
     if len(items) < SCREEN_TOO_DARK and "google-chrome" in window.app and "munchi" not in window.app:
         raise Failed("I can open pages in your own Chrome, but I can't see inside them yet. Run “munchi my-chrome” once.")
     if HUMAN.search(words) or any(HUMAN.search(item.name) for item in items):
-        raise Failed("This site wants to check that you're a human. That part is yours.")
+        raise NeedsHuman
     return items, words
 
 
@@ -138,8 +160,13 @@ async def read_screen(ctx, question: str) -> str:
             raise Failed("There's no text here that I can read.")
     async with ctx.step("Work out the answer"):
         answer = await ctx.brain.about_page(question, window.title, screen.about(question, words))
+        opened = next((t for t in ctx.recent.things if t.window == window.id), None)
+        if NOT_THERE.search(answer) and opened and time.time() - opened.at < 20:
+            await ctx.sleep(1.5)  # perhaps the page wasn't complete yet
+            _, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True)
+            answer = await ctx.brain.about_page(question, window.title, screen.about(question, words))
     ctx.page("On the screen", answer)
-    return re.split(r"(?<=[.!?])\s", answer)[0][:140]
+    return first_sentence(answer)[:140]
 
 
 STEPS = 12
@@ -152,10 +179,11 @@ STEPS = 12
     goal=text("the whole task in one or two sentences, with every detail the user gave"),
 )
 async def operate(ctx, goal: str) -> str:
-    done, stuck = [], 0
+    done, stuck, title = [], 0, None
     for _ in range(STEPS):
         window = await front(ctx)
-        items, words = await look(ctx, window)
+        items, words = await look(ctx, window, just_opened=title not in (None, window.title))
+        title = window.title
         shown = items[:130]
         moves = await ctx.brain.next_move(goal, window.title, [describe(i) for i in shown], words, done)
         for turn, (move, args) in enumerate(moves):
@@ -191,6 +219,8 @@ async def operate(ctx, goal: str) -> str:
                     changed = await press(ctx, window, item, quick=len(moves) > 1)
                 stuck = 0 if changed else stuck + 1
                 done.append(f"pressed {item.kind} “{item.name[:60]}” -> {'the screen changed' if changed else 'nothing changed'}")
+                if changed and args.get("last") == "yes" and turn == len(moves) - 1:
+                    return f"Opened {item.name[:60]}" if item.kind in ("link", "heading", "item") else f"Pressed {item.name[:60]}"
             elif item.kind in ("field", "password"):
                 words_to_write = str(args.get("words", ""))
                 async with ctx.step(f"Write in {item.name[:24] or 'the field'}"):

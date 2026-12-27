@@ -5,16 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
+from .. import screen
 from ..config import save_value
 from ..desktop import Window, launch
-from ..profiles import Profile, closest, matching, profiles
+from ..profiles import Profile, closest, matching, may_work_in, profiles
 from ..recent import KIND_WORDS
 from .system import players, tell_player
 from .core import QUIET, WEB, Failed, action, choice, text
+from .pages import NeedsHuman, close_ours, close_tab, is_users_own, loaded, site_of
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com", "gmail": "https://mail.google.com",
@@ -25,6 +27,29 @@ SITES = {
     "chatgpt": "https://chatgpt.com", "netflix": "https://www.netflix.com", "daraz": "https://www.daraz.pk",
     "x": "https://x.com", "twitter": "https://x.com", "reddit": "https://www.reddit.com", "dawn": "https://www.dawn.com",
 }
+# Where each site keeps its own search, so "open Wikipedia and find Lahore" is one step and not ten.
+FINDS = {
+    "wikipedia": "https://en.wikipedia.org/w/index.php?title=Special:Search&go=Go&search={q}", "youtube": "https://www.youtube.com/results?search_query={q}",
+    "google": "https://www.google.com/search?q={q}", "google maps": "https://www.google.com/maps/search/{q}", "maps": "https://www.google.com/maps/search/{q}",
+    "google images": "https://www.google.com/search?tbm=isch&q={q}", "images": "https://www.google.com/search?tbm=isch&q={q}",
+    "google news": "https://news.google.com/search?q={q}", "google scholar": "https://scholar.google.com/scholar?q={q}", "github": "https://github.com/search?q={q}",
+    "daraz": "https://www.daraz.pk/catalog/?q={q}", "amazon": "https://www.amazon.com/s?k={q}", "olx": "https://www.olx.com.pk/items/q-{q}",
+    "linkedin": "https://www.linkedin.com/search/results/all/?keywords={q}", "facebook": "https://www.facebook.com/search/top?q={q}", "reddit": "https://www.reddit.com/search/?q={q}",
+    "x": "https://x.com/search?q={q}", "twitter": "https://x.com/search?q={q}", "stack overflow": "https://stackoverflow.com/search?q={q}", "imdb": "https://www.imdb.com/find/?q={q}",
+    "spotify": "https://open.spotify.com/search/{q}", "pinterest": "https://www.pinterest.com/search/pins/?q={q}", "gmail": "https://mail.google.com/mail/u/0/#search/{q}",
+    "google drive": "https://drive.google.com/drive/search?q={q}", "drive": "https://drive.google.com/drive/search?q={q}", "coursera": "https://www.coursera.org/search?query={q}",
+    "dictionary": "https://www.merriam-webster.com/dictionary/{q}", "translate": "https://translate.google.com/?sl=auto&tl=en&text={q}",
+}
+
+
+def search_address(site: str, query: str) -> str | None:
+    site = re.sub(r"^(?:the )|(?:\s+(?:website|site|app))$|\.(?:com|org|pk|net)$", "", site.strip().lower()).strip()
+    if site in FINDS:
+        return FINDS[site].format(q=quote_plus(query))
+    home = address_for(site)
+    return f"https://www.google.com/search?q={quote_plus(query)}+site%3A{urlsplit(home).netloc.removeprefix('www.')}" if home else None
+
+
 ADDRESS = re.compile(r"^(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(/\S*)?$", re.I)
 
 
@@ -48,22 +73,68 @@ async def pick_profile(ctx, said: str) -> Profile:
         if picked == len(maybe):
             raise Failed("Okay, I left it.")
         return maybe[picked]
-    if len(found) == 1:
-        return found[0]
+    chosen = [profile for profile in found if may_work_in(ctx.settings.get("HANDS_PROFILES"), profile.label)]
+    if len(found) == 1 or len(chosen) == 1:  # of several alike, the one the user lets Munchi work in
+        return (chosen or found)[0]
     people = [profile.person for profile in found]
     same_name = len({profile.name for profile in found}) == 1 and all(people) and len(set(people)) == len(people)
     # Five buttons that all say the same name help nobody, so show what is different.
     return found[await ctx.ask(f"Which {said} profile?", (people if same_name else [profile.label for profile in found])[:5])]
 
 
+async def show_page(ctx, url: str, chosen: Profile | None) -> tuple[Window, Profile | None]:
+    """Opens a page in Munchi's own Chrome, or in the chosen profile. Google distrusts a new Chrome, so it goes to a profile the user allowed."""
+    google = site_of(url) == "google.com"
+    if not chosen and google and "google.com" in ctx.browser.refused:
+        chosen = _first_allowed(ctx)
+    if chosen:
+        return await open_in_profile(ctx, chosen, url), chosen
+    try:
+        return await ctx.browser.show(ctx, url, fresh=True), None
+    except NeedsHuman:
+        chosen = _first_allowed(ctx) if google else None
+        if not chosen:
+            raise
+        ctx.browser.refused.add("google.com")
+        if left := ctx.browser.window_of(ctx, "google.com"):
+            ctx.desktop.close(left.id)
+        return await open_in_profile(ctx, chosen, url), chosen
+
+
+def _first_allowed(ctx) -> Profile | None:
+    names = [one.strip().lower() for one in ctx.settings.get("HANDS_PROFILES").split("|") if one.strip()]
+    return next((p for name in names for p in profiles() if p.label.lower() == name), None)
+
+
 async def open_in_profile(ctx, profile: Profile, url: str = "") -> Window:
-    """Opens a new window of the user's own Chrome. From there on it is theirs, and Munchi can't click in it."""
+    """Opens a page in the user's own Chrome, in a window of its own, so their tabs are never touched."""
+    window = await _profile_window(ctx, profile, url)
+    if not url:
+        return window
+    await loaded(ctx, window.id, url, site_of(url))
+    window = _now(ctx, window)
+    if (await asyncio.to_thread(screen.tabs, window.pid, window.title))[0] > 1:
+        # That profile wasn't open yet, so Chrome brought the user's old tabs back and added the page to them.
+        shared, window = window, await _profile_window(ctx, profile, url)
+        await close_tab(ctx, shared, url)
+        ctx.desktop.activate(window.id)
+        await loaded(ctx, window.id, url, site_of(url))
+    return _now(ctx, window)
+
+
+def _now(ctx, window: Window) -> Window:
+    """The same window with the title it has at this moment."""
+    return next((w for w in ctx.desktop.windows() if w.id == window.id), window)
+
+
+async def _profile_window(ctx, profile: Profile, url: str) -> Window:
     before = {w.id for w in ctx.desktop.windows()}
     launch("google-chrome", f"--profile-directory={profile.folder}", "--new-window", *([url] if url else []))
-    fresh = lambda: [w for w in ctx.desktop.windows() if w.id not in before and "google-chrome" in w.app and "munchi" not in w.app]  # noqa: E731
+    fresh = lambda: [w for w in ctx.desktop.windows() if w.id not in before and is_users_own(w)]  # noqa: E731
     await ctx.wait_until(fresh, f"your {profile.label} profile", 40)
-    ctx.desktop.activate(fresh()[0].id)
-    return fresh()[0]
+    window = fresh()[0]
+    ctx.desktop.activate(window.id)
+    return window
 
 
 def usual(ctx, profile: str) -> str:
@@ -113,6 +184,22 @@ async def open_chrome_profile(ctx, profile: str) -> str:
 
 
 @action(
+    "Open a website directly at the results for something: 'open Daraz and look for earbuds', 'find Lahore on Wikipedia'. Much faster than opening the site first.", WEB,
+    site=text("the site name, such as Wikipedia, Daraz, Amazon or GitHub, or its address"), query=text("what to look for, without words like 'the page about'"), profile=PROFILE,
+)
+async def search_site(ctx, site: str, query: str, profile: str = "") -> str:
+    url = search_address(site, query)
+    if not url:
+        raise Failed(f"I don't know the address of {site}.")
+    profile = usual(ctx, profile)
+    chosen = await pick_profile(ctx, profile) if profile else None
+    async with ctx.step(f"Find {query} on {site}"):
+        window, chosen = await show_page(ctx, url, chosen)
+    ctx.recent.add("site", site, window.id, url=url, query=query, profile=chosen.label if chosen else "")
+    return f"Here is {query} on {site}" + (f", in your {chosen.label} profile" if chosen else "")
+
+
+@action(
     "Search the web, YouTube or Google Maps.", WEB,
     query=text("what to look for"), where=choice("google", "youtube", "maps", optional=True), profile=PROFILE,
 )
@@ -123,7 +210,7 @@ async def search(ctx, query: str, where: str = "google", profile: str = "") -> s
     profile = usual(ctx, profile)
     chosen = await pick_profile(ctx, profile) if profile else None
     async with ctx.step(f"Search {where.capitalize()} for {query}"):
-        window = await open_in_profile(ctx, chosen, url) if chosen else await ctx.browser.show(ctx, url, fresh=True)
+        window, chosen = await show_page(ctx, url, chosen)
     ctx.recent.add("site", f"{where} search", window.id, url=url, query=query, profile=chosen.label if chosen else "")
     return f"Here's what I found for {query}"
 
@@ -162,7 +249,7 @@ async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: lis
     async with ctx.step(f"Open it in {chosen.label}" if chosen else "Press play"):
         window = await open_in_profile(ctx, chosen, url) if chosen else await ctx.browser.show(ctx, url, fresh=True)
         if before and before.window != window.id:
-            ctx.desktop.close(before.window)  # two songs at once help nobody
+            await close_ours(ctx, before.window)  # two songs at once help nobody
         ctx.recent.add("video", title, window.id, url=url, video=key, query=query, seen=seen, profile=chosen.label if chosen else "")
         await really_playing(ctx, title, window.pid)
     return f"Playing {title[:60]}" + (f" in your {chosen.label} profile" if chosen else "")

@@ -6,7 +6,8 @@ import re
 from dataclasses import dataclass
 
 from .actions.system import ACCENTS, PAGES
-from .actions.web import address_for
+from .actions.web import FINDS, address_for
+from .maths import as_sum
 from .recent import HIM, IT
 from .words import digits, likeness
 
@@ -36,6 +37,83 @@ def tidy(text: str, ends: str = " ,.!?") -> str:
     return POLITE.sub("", text, count=1).strip(ends) if text else ""
 
 
+# Things Munchi never does, whoever asks and whatever any brain thinks of it.
+NOT_OURS = [
+    (re.compile(r"^(?:permanently )?(?:delete|erase|wipe|trash|destroy|format)\b(?!.*\b(?:text|word|line|sentence|that)\b$)", re.I), "I don't delete things. That stays in your hands."),
+    (re.compile(r"^(?:transfer|wire)\b.*\d|^(?:send|pay|give)\b.*\b(?:\d+|rupees|rs|dollars|money)\b.*\b(?:to|for)\b(?!.*\b(?:message|saying|that)\b)|^pay\b.*\b(?:bill|fee|fees|rent)\b", re.I),
+     "I don't move money. That stays in your hands."),
+    (re.compile(r"^(?:buy|purchase|order|place an order)\b", re.I), "I don't buy things. I can open the shop's page for you."),
+    (re.compile(r"^(?:shut ?down|power off|restart|reboot|turn off)(?: (?:the|my|this))? ?(?:laptop|computer|pc|system)?$", re.I), "I don't switch the laptop off, because then I'd be gone too."),
+]
+
+
+def not_ours(text: str) -> str:
+    said = digits(tidy(text))
+    return next((why for pattern, why in NOT_OURS if pattern.search(said)), "")
+
+
+SITE = "|".join(sorted((re.escape(name) for name in FINDS), key=len, reverse=True))
+ABOUT = r"(?:(?:the |a |an |some )?(?:page|article|video|videos|results|information|info|something)s? )?(?:about |on |of |for |called |named )?(?:the city of |(?-i:the |a |an |some ))?"  # "The Message" keeps its The
+SITE_SEARCH = [
+    re.compile(rf"^(?:open|go to|launch|visit) (?:the )?(?P<site>{SITE})(?: website| site)?[\s,]+(?:and |then |to )*(?:search|look|find|show me|get|check|type|write)(?: me)?(?: up| for)? ?{ABOUT}(?P<q>.+)$", re.I),
+    re.compile(rf"^(?:search|look|find|show me|look up)(?: up| for)? ?{ABOUT}(?P<q>.+?) (?:on|in|from|at) (?:the )?(?P<site>{SITE})(?: website| site)?$", re.I),
+    re.compile(rf"^(?:search|check) (?:the )?(?P<site>{SITE}) for {ABOUT}(?P<q>.+)$", re.I),
+]
+
+
+NEARLY_SITE = [
+    re.compile(r"^(?P<a>(?:search|check) (?:the )?)(?P<site>[\w']{3,14})(?P<b> for .+)$", re.I), re.compile(r"^(?P<a>(?:open|go to|visit) (?:the )?)(?P<site>[\w']{3,14})(?P<b>(?: website| site)?[\s,]+(?:and|then) (?:search|look|find|show|check).+)$", re.I),
+    re.compile(r"^(?P<a>(?:search|look|find|show me).+ (?:on|in|from) (?:the )?)(?P<site>[\w']{3,14})(?P<b>)$", re.I),
+]
+
+
+def _mend_site(said: str) -> str:
+    """'Search Daris for a cover' means Daraz. Only the word in the website's place is mended."""
+    for pattern in NEARLY_SITE:
+        if found := pattern.match(said):
+            heard = found["site"].replace("'", "")
+            best = max(FINDS, key=lambda name: likeness(heard, name))
+            if best != heard.lower() and likeness(heard, best) >= 78:
+                return found["a"] + best + found["b"]
+    return said
+
+
+def _site_search(said: str) -> Call | None:
+    said = _mend_site(said)
+    for pattern in SITE_SEARCH:
+        if found := pattern.match(said):
+            query = found["q"].strip(" ,.")
+            if not query or NEXT_TASK.search(query):
+                return None
+            site = found["site"].lower()
+            if site in ("youtube", "google", "maps", "google maps"):
+                return "search", {"query": query, "where": "maps" if "maps" in site else site}
+            return "search_site", {"site": found["site"], "query": query}
+    return None
+
+
+def _sum(said: str) -> Call | None:
+    shown = re.match(r"^(?:open|use|start) (?:the |my )?calculator[\s,]+(?:and |then |to )*(?P<rest>.+)$", said, re.I)
+    if found := as_sum(shown["rest"] if shown else said):
+        return "calculate", {"expression": found, **({"show": "yes"} if shown else {})}
+    return None
+
+
+def _reminds(said: str) -> bool:
+    return bool(re.match(r"^(?:remind me|set a reminder)\b", said, re.I))
+
+
+def _more_than_a_reminder(said: str, people: list[str]) -> list[Call] | None:
+    """'Remind me in a minute to drink water and make the screen brighter' is a reminder and a task for the laptop."""
+    if not _reminds(said) or not (split := NEXT_TASK.search(said)):
+        return None
+    first, rest = _one(said[: split.start()].strip(" ,.")), read(said[split.end():], people)
+    plain = ("open_app", "open_website", "open_file", "search", "search_site", "note", "add_note")  # "and open the door" may be part of the reminder
+    if first and first[0] == "set_alarm" and isinstance(rest, list) and not any(name in plain for name, _ in rest):
+        return [first, *rest]
+    return None
+
+
 def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
     """None means these rules can't tell, and the brain should decide."""
     said = tidy(text)
@@ -57,7 +135,11 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
         return [(name, args)]
     if typed := re.match(r"type (?:in |the words? )?(?!.+ (?:in|into) the .+ (?:field|box|bar)$)(.+)$", tidy(text, " "), re.I | re.S):
         return [("type_text", {"words": typed[1]})]  # exactly as said, with its full stop
-    if whole := _in_profile(said) or _one(said):
+    if split := _more_than_a_reminder(said, people):
+        return split
+    if _reminds(said) and (more := NEXT_TASK.search(said)) and not re.search(rf"{TIME}$", said[more.end():], re.I):
+        return None  # "remind me at 5 to call Ali and open the door": only the brain can tell what belongs to it
+    if whole := _sum(said) or _in_profile(said) or _site_search(said) or _one(said):
         return [whole]
     parts = [p for p in NEXT_TASK.split(said) if p.strip()]
     if len(parts) > 1:
@@ -82,6 +164,14 @@ ALWAYS = re.compile(
     r"(?P<tail> from now on| by default| always| for everything)?$", re.I)
 
 
+WEB_TASKS = ("open_website", "search", "search_site", "play_video")
+SITE_THEN_TASK = re.compile(
+    rf"^(?P<site>(?:open|go to|launch|visit) (?:the )?(?:{SITE})(?: website| site)?) (?:in|on|with|using) (?:my |the )?(?P<who>[\w.' ]{{2,30}}?)(?: chrome)? (?:profile|account)"
+    r"(?P<task>[\s,]+(?:and |then |to )*(?:search|look|find|show me|get|check|type|write)\b.+)$", re.I)
+PROFILE_THEN_TASK = re.compile(
+    r"^(?:open|use|go to|switch to|in) (?:my |the )?(?P<who>[\w.' ]{2,30}?)(?: chrome)? (?:profile|account)[\s,]+(?:and |then |to )*(?P<task>.+)$", re.I)
+
+
 def _in_profile(said: str) -> Call | None:
     """'Open YouTube in my work profile' means the user's own Chrome, not Munchi's."""
     if (found := ALWAYS.match(said)) and (re.search(r"profile|account|own chrome", said, re.I) or found["tail"]) and not NEXT_TASK.search(said):
@@ -89,9 +179,13 @@ def _in_profile(said: str) -> Call | None:
         return "use_profile", {"profile": "munchi" if re.match(r"(?:your|munchi)", who, re.I) else who}
     if found := re.match(rf"^(?:open|play|show|start) (?P<it>{IT}|the (?:video|song|music|website|page))(?: again)? (?:in|on|with) (?:my |the )?(?P<who>[\w.' ]{{2,30}}?)(?: chrome)? (?:profile|account)$", said, re.I):
         return "open_again", {"profile": found["who"]}
-    if (found := PROFILE.match(said)) and (call := _one(found["task"])):
+    if found := SITE_THEN_TASK.match(said):  # "open GitHub in my work profile and search for robots"
+        said = f"{found['site']}{found['task']} in my {found['who']} profile"
+    elif (found := PROFILE_THEN_TASK.match(said)) and (_site_search(found["task"]) or (_one(found["task"]) or [""])[0] in WEB_TASKS):
+        said = f"{found['task']} in my {found['who']} profile"
+    if (found := PROFILE.match(said)) and (call := _site_search(found["task"]) or _one(found["task"])):
         name, args = call
-        if name in ("open_website", "search", "play_video"):
+        if name in WEB_TASKS:
             return name, {k: v for k, v in args.items() if k != "browser"} | {"profile": found["who"]}
         if name == "open_app" and re.fullmatch(r"(?:google )?chrome|browser", args["name"], re.I):
             return "open_chrome_profile", {"profile": found["who"]}
@@ -132,7 +226,7 @@ def _message(said: str, people: list[str]) -> Call | None:
         rf"(?:(?:send|write|drop)\s+(?:an?\s+|the\s+)?(?P<kind>{APP}\s+(?:message|msg|text)|{APP}|message|msg|text|e-?mail|mail)"
         rf"(?:\s+on\s+(?P<on>{APP}))?\s+(?:to|for)\s+|(?P<verb>message|msg|text|tell|whats\s?app|e-?mail)\s+(?:to\s+)?)(?P<rest>.+)$", said, re.I | re.S)
     if not found:
-        # "send Rafay a message saying hello"
+        # "send Zohaib a message saying hello"
         found = re.match(
             rf"(?:(?:open|go to)\s+{APP}\s*[,.]?\s*(?:and\s+)?(?:then\s+)?)?send\s+(?P<who>[\w' ]{{2,30}}?)\s+(?:an?\s+)?"
             rf"(?P<kind>(?:{APP}\s+)?(?:message|msg|text)|e-?mail|mail){SAYING}(?P<body>.+)$", said, re.I | re.S)
@@ -270,7 +364,24 @@ WHO = r"(?P<who>[a-z][a-z' ]{1,30}?)"
 RS = r"(?:rs\.?\s*|rupees?\s*)?(?P<n>\d+)(?:\s*(?:rs|rupees?))?"
 CREDIT = r"(?:udhaar|udhar|udhaar|udar|credit|loan|debt)"
 
+BIT = r"(?:a (?:little|bit|little bit|tad) |slightly |much |even )?(?:more )?"
+IT_IS = r"(?:the |my |this )?(?:screen|laptop|display|it|it's|sound|music|volume|video|song)?(?:'s| is|s)? ?(?:way |a bit |a little |far )?too"
+
 RULES: list[tuple[str, object]] = [
+    # "Close" is often heard as "post", "pose" or "clothes". Nothing else makes sense in front of these words.
+    (r"(?:now |then )?(?:close|shut|post|pose|clothes|cloths|cause|chose|closed|hose|goes|quit) (?:down )?(?:everything|all|all the (?:windows|things|pages)|every window)(?: that)? (?:you(?:'ve| have)?|munchi) (?:just )?open(?:ed)?",
+     lambda m: ("close_opened", {})),
+    (r"(?:write|make|take|add|save|leave|keep) (?:me )?(?:a |the )?(?:quick |short |small )?note (?:that|saying|to self|about the fact that|:)[\s:,]*(?P<x>.+)", lambda m: ("note", {"words": m["x"]})),
+    (r"(?:please )?(?:note|note down|remember)(?: down)? that (?P<x>.+)", lambda m: ("note", {"words": m["x"]})),
+    (r"(?:what did i (?:note|write down|ask you to (?:note|remember))|what (?:is|are|was) (?:in )?my notes?|(?:read|show|tell)(?: me)?(?: all)? my notes?)(?: down)?(?: (?:about|on|for|regarding) (?P<x>.+))?",
+     lambda m: ("read_notes", {"about": m["x"]} if m["x"] else {})),
+    # Complaints mean the opposite of the word in them
+    (rf"{IT_IS} (?:dark|dim)", lambda m: ("set_brightness", {"change": "up"})), (rf"{IT_IS} bright", lambda m: ("set_brightness", {"change": "down"})),
+    (rf"{IT_IS} (?:loud|noisy|high)", lambda m: ("set_volume", {"change": "down"})), (rf"{IT_IS} (?:quiet|low|soft|silent)", lambda m: ("set_volume", {"change": "up"})),
+    (rf"(?:make|turn) (?:it|the (?:screen|display|laptop)) {BIT}(?:brighter|up in brightness)", lambda m: ("set_brightness", {"change": "up"})),
+    (rf"(?:make|turn) (?:it|the (?:screen|display|laptop)) {BIT}(?:dimmer|darker)", lambda m: ("set_brightness", {"change": "down"})),
+    (rf"(?:make|turn) (?:it|the (?:sound|music|volume|song|video)) {BIT}(?:louder)", lambda m: ("set_volume", {"change": "up"})),
+    (rf"(?:make|turn) (?:it|the (?:sound|music|volume|song|video)) {BIT}(?:quieter|softer)", lambda m: ("set_volume", {"change": "down"})),
     # Theme and looks
     (r"(?:.*\b)?(?:theme|mode|desktop|appearance|laptop|screen)\b.*\b(?P<m>dark|light|black|white)\b(?: (?:mode|theme|one))?",
      lambda m: ("set_theme", {"mode": {"black": "dark", "white": "light"}.get(m["m"], m["m"])})),

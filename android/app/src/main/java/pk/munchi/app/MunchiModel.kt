@@ -32,7 +32,7 @@ data class Question(val id: Int, val text: String, val options: List<String>)
 data class Card(val app: String, val to: String, val message: String, val subject: String, val state: String)
 data class Table(val title: String, val rows: List<Pair<String, String>>)
 data class Past(val at: Long, val heard: String, val ok: Boolean, val result: String)
-data class Laptop(val name: String, val knowsVoice: Boolean, val hasBrain: Boolean, val hasWhatsApp: Boolean, val hasEmail: Boolean)
+data class Laptop(val name: String, val hasBrain: Boolean, val hasWhatsApp: Boolean, val hasEmail: Boolean)
 
 /** One spoken command and everything the laptop has said about it. */
 data class Task(
@@ -75,8 +75,6 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     var laptop by mutableStateOf<Laptop?>(null)
         private set
     var level by mutableFloatStateOf(0f)
-        private set
-    var learned by mutableStateOf<Int?>(null) // sentences recorded so far, or null when not learning
         private set
     val history = mutableStateListOf<Past>()
 
@@ -153,15 +151,13 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     var micOn by mutableStateOf(false)
         private set
 
-    fun listen(learning: Boolean = false) {
+    fun listen() {
         if (linkState != LinkState.Ready) {
             show(Mood.Failed, whyNotReady())
             return
         }
         voice?.stop()
-        val message = command("listen")
-        if (learning) message.put("mode", "learn")
-        if (!link.send(message)) return
+        if (!link.send(command("listen"))) return
         if (!mic.start()) {
             link.send(JSONObject().put("t", "stop"))
             show(Mood.Failed, "I can't reach the microphone. Is another app using it?")
@@ -226,7 +222,6 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private fun lostLaptop() {
         val busy = working || own == Mood.Listening || own == Mood.Thinking
         stopMic()
-        learned = null
         jobs.clear()
         if (busy) show(Mood.Failed, "I lost the laptop. Check there before you try again.")
     }
@@ -235,26 +230,6 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         LinkState.LaptopAsleep -> "Your laptop is offline. Start Munchi on it."
         else -> "Still looking for your laptop."
     }
-
-    // Learning the owner's voice
-
-    fun startLearning() { learned = 0 }
-
-    fun stopLearning() {
-        if (micOn) stopMic()
-        learned = null
-        link.send(JSONObject().put("t", "stop"))
-        link.send(JSONObject().put("t", "learn_cancel"))
-        rest()
-    }
-
-    fun tapLearning() = if (micOn) {
-        stopMic()
-        link.send(JSONObject().put("t", "done"))
-        buzz(1)
-    } else listen(learning = true)
-
-    fun forgetVoice() { link.send(JSONObject().put("t", "forget_voice")) }
 
     // Settings
 
@@ -266,7 +241,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private fun take(m: JSONObject) {
         when (m.getString("t")) {
             "welcome" -> {
-                laptop = Laptop(m.optString("laptop"), m.optBoolean("voice"), m.optBoolean("brain"), m.optBoolean("whatsapp"), m.optBoolean("email"))
+                laptop = Laptop(m.optString("laptop"), m.optBoolean("brain"), m.optBoolean("whatsapp"), m.optBoolean("email"))
                 fill(m.optJSONArray("history"))
                 val running = m.optJSONArray("jobs") ?: JSONArray()
                 val ids = List(running.length()) { running.getJSONObject(it).getInt("j") }
@@ -308,15 +283,6 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
                 link.send(JSONObject().put("t", "history"))
             }
             "alarm" -> { show(Mood.Alarm, m.getString("text"), 15_000); buzz(6); say(m.getString("text")) }
-            "learn" -> {
-                if (micOn) stopMic()
-                learned = if (m.optBoolean("done")) null else m.getInt("have")
-                if (m.optBoolean("done")) show(Mood.Done, "I know your voice now")
-                else {
-                    own = Mood.Idle
-                    ownNote = m.optString("why")
-                }
-            }
         }
     }
 

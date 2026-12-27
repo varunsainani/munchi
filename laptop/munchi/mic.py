@@ -16,11 +16,6 @@ from .config import LOCAL_PORT, pairing_key
 
 PIECE = 3200
 SOURCE = os.environ.get("MUNCHI_MIC", "default")
-CLIPS = [
-    "Munchi, open YouTube and play my favourite song.", "Send a message to my friend saying I will be there in ten minutes.",
-    "Set the volume to fifty percent and turn on dark mode.", "Remind me to call the supplier tomorrow morning at nine.",
-    "Take a screenshot, then open the calculator on my laptop.",
-]
 
 
 class Remote:
@@ -62,8 +57,8 @@ class Remote:
     async def sound(self, pcm: bytes) -> None:
         await self.socket.send(self.session.seal(secure.KIND_AUDIO, pcm))
 
-    async def listen(self, learn: bool = False) -> None:
-        await self.say({"t": "listen", "id": uuid.uuid4().hex, "ts": time.time() * 1000, **({"mode": "learn"} if learn else {})})
+    async def listen(self) -> None:
+        await self.say({"t": "listen", "id": uuid.uuid4().hex, "ts": time.time() * 1000})
 
 
 async def record(remote: Remote, stop: asyncio.Event) -> None:
@@ -86,9 +81,9 @@ async def enter(prompt: str) -> str:
     return (await asyncio.get_running_loop().run_in_executor(None, sys.stdin.readline)).strip()
 
 
-async def one_command(remote: Remote, learn: bool = False) -> None:
+async def one_command(remote: Remote) -> None:
     stop = asyncio.Event()
-    await remote.listen(learn)
+    await remote.listen()
     job = asyncio.create_task(record(remote, stop))
     await enter("  Listening. Press Enter when you're done. ")
     stop.set()
@@ -107,8 +102,6 @@ async def show(remote: Remote) -> None:
             print(f"\n  {event['q']} " + "  ".join(f"[{i + 1}] {o}" for i, o in enumerate(event["options"])))
         elif kind in ("result", "missed"):
             print(f"\n  {'done' if event.get('ok') else 'no'}: {event['text']}")
-        elif kind == "learn":
-            remote.learned = event
 
 
 async def main() -> None:
@@ -116,27 +109,14 @@ async def main() -> None:
         remote = await Remote().__aenter__()
     except (OSError, asyncio.TimeoutError):
         sys.exit("Munchi isn't running. Start it first with: munchi")
-    remote.learned = None
     shower = asyncio.create_task(show(remote))
-    print("\nThe laptop's microphone is Munchi's ear now.\n  Enter   speak, then Enter again\n  learn   teach Munchi your voice\n  stop    stop what it is doing\n  quit    leave\nYou can also type a command.\n")
+    print("\nThe laptop's microphone is Munchi's ear now.\n  Enter   speak, then Enter again\n  stop    stop what it is doing\n  quit    leave\nYou can also type a command.\n")
     try:
         while True:
             words = await enter("> ")
             if words in ("quit", "exit", "q"):
                 break
-            if words == "learn":
-                have = 0
-                while have < len(CLIPS):
-                    remote.learned = None
-                    await enter(f"\n  {have + 1} of {len(CLIPS)}. Press Enter, then read: “{CLIPS[have]}” ")
-                    await one_command(remote, learn=True)
-                    while remote.learned is None:
-                        await asyncio.sleep(0.1)
-                    if remote.learned.get("again"):
-                        print("  " + remote.learned.get("why", "Once more, please."))
-                    have = remote.learned["have"]
-                print("\n  Munchi knows your voice now.")
-            elif words == "stop":
+            if words == "stop":
                 await remote.say({"t": "stop"})
             elif words:
                 await remote.say({"t": "text", "id": uuid.uuid4().hex, "ts": time.time() * 1000, "text": words})

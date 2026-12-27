@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS ledger (
   amount INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS alarms (
   id INTEGER PRIMARY KEY, due REAL NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, at REAL NOT NULL, words TEXT NOT NULL);
 """
 
 
@@ -45,6 +46,20 @@ class Store:
     def recent(self, limit: int = 30) -> list[dict]:
         rows = self.db.execute("SELECT * FROM tasks ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
         return [{"at": int(r["at"] * 1000), "heard": r["heard"], "ok": bool(r["ok"]), "result": r["result"]} for r in rows]
+
+    # Notes
+
+    def note(self, words: str) -> int:
+        with self.db:
+            return self.db.execute("INSERT INTO notes (at, words) VALUES (?, ?)", (time.time(), words)).lastrowid
+
+    def forget_note(self, note: int) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM notes WHERE id = ?", (note,))
+
+    def notes(self) -> list[sqlite3.Row]:
+        """Newest first."""
+        return self.db.execute("SELECT * FROM notes ORDER BY at DESC, id DESC").fetchall()
 
     # Ledger. A positive amount means the person owes the owner.
 

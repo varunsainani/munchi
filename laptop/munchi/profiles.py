@@ -62,3 +62,8 @@ def matching(said: str, known: list[Profile]) -> list[Profile]:
     best = max((score for score, _ in scored), default=0)
     found = [profile for score, profile in scored if score >= 78 and score >= best - 3]
     return found or inside  # "my Varun" is sometimes heard as one word, like "Navaran"
+
+
+def may_work_in(allowed: str, label: str) -> bool:
+    """Whether Munchi may press things in this profile. The user lists the allowed ones, separated by |."""
+    return any(label.lower() == one.strip().lower() for one in allowed.split("|") if one.strip())

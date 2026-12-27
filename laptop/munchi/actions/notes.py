@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import re
 from datetime import datetime
 from pathlib import Path
 
 from ..desktop import launch
+from ..maths import as_sum, nice, work_out, written
 from ..words import likeness, nice_time, rupees, when
 from .core import QUIET, Failed, action, choice, number, text
 
@@ -25,6 +27,35 @@ async def set_alarm(ctx, kind: str, time: str, label: str = "") -> str:
         entry = ctx.store.add_alarm(at.timestamp(), kind, label or kind.capitalize())
     ctx.can_undo(kind, lambda: ctx.store.drop_alarm(entry))
     return f"{kind.capitalize()} set for {nice_time(at)}"
+
+
+@action("Remember a short note for the user.", QUIET, words=text("what to remember, as they said it"))
+async def note(ctx, words: str) -> str:
+    words = words.strip(" .,:")
+    if not words:
+        raise Failed("What should I note?")
+    words = words[0].upper() + words[1:]
+    async with ctx.step("Write the note"):
+        entry = ctx.store.note(words)
+    ctx.can_undo("note", lambda: ctx.store.forget_note(entry))
+    return f"Noted: {words}"
+
+
+@action("Read back what the user asked to note.", QUIET, about=text("the topic. Leave out for all notes", optional=True))
+async def read_notes(ctx, about: str = "") -> str:
+    notes = ctx.store.notes()
+    if not notes:
+        raise Failed("You haven't asked me to note anything yet.")
+    if asked := set(re.findall(r"\w{3,}", about.lower())) - {"the", "about", "for", "and"}:
+        fits = lambda row: sum(max((likeness(a, w) for w in re.findall(r"\w{3,}", row["words"].lower())), default=0) >= 85 for a in asked)  # noqa: E731
+        best = max(map(fits, notes))
+        notes = [row for row in notes if best and fits(row) == best]
+        if not notes:
+            raise Failed(f"I have no note about {about}.")
+    if len(notes) > 1:
+        ctx.page("Your notes", "\n".join(f"{datetime.fromtimestamp(row['at']):%d %b}: {row['words']}" for row in notes[:20]))
+        return f"You have {len(notes)} notes. The newest: {notes[0]['words']}"
+    return notes[0]["words"]
 
 
 def _known_person(ctx, said: str) -> str:
@@ -87,7 +118,7 @@ async def memory(ctx, day: str, about: str = "", only: str = "everything") -> st
 
 
 @action(
-    "Write a letter, note or document and open it in LibreOffice Writer.",
+    "Write a letter, application or document and open it in LibreOffice Writer. For something short to remember use `note`.",
     title=text("a short title"), body=text("the full text, with blank lines between paragraphs, containing only facts the user said"),
 )
 async def write_document(ctx, title: str, body: str) -> str:
@@ -119,6 +150,31 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
 <office:body><office:text><text:p text:style-name="Head">{title}</text:p>{body}</office:text></office:body>
 </office:document>
 """
+
+
+@action(
+    "Work out a sum, exactly and at once. Use this for every calculation.", QUIET,
+    expression=text("the sum with digits and + - * / ** ( ) or sqrt(), for example 45 * 12"),
+    show=choice("yes", "no", about="yes if the user wants to see it in the Calculator app", optional=True),
+)
+async def calculate(ctx, expression: str, show: str = "no") -> str:
+    text_sum = as_sum(expression) or expression
+    try:
+        value = nice(work_out(text_sum))
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
+        raise Failed("I can't work that one out.") from None
+    if show == "yes":
+        from .apps import bring_up, find_app
+
+        async with ctx.step("Open Calculator"):
+            app = await find_app(ctx, "calculator")
+            window = await bring_up(ctx, app)
+            ctx.recent.add("app", app.get_name(), window)
+        async with ctx.step(f"Type {written(text_sum)}"):
+            ctx.desktop.keys("Escape")
+            await asyncio.to_thread(ctx.desktop.type, text_sum.replace(" ", "").replace("**", "^"))
+            ctx.desktop.keys("Return")
+    return f"{written(text_sum)} = {value}"
 
 
 @action("Answer a short question or talk back when no other action fits.", QUIET, words=text("the answer, one or two short sentences"))

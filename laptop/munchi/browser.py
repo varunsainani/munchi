@@ -8,20 +8,14 @@ assistive tools, which is how Munchi can press them by name. Signing in works no
 from __future__ import annotations
 
 import asyncio
-import re
 from urllib.parse import urlsplit
 
 from .actions.core import Failed
+from .actions.pages import finds, loaded, site_of
 from .config import DATA_DIR
 from .desktop import Window, launch
 
 PROFILE = DATA_DIR / "chrome"
-ENDING = re.compile(r"\s+[-–—]\s+(?:Google )?Chrome$")
-
-
-def site_of(url: str) -> str:
-    host = re.sub(r"^www\.", "", urlsplit(url).netloc.lower())
-    return "google maps" if host == "google.com" and "/maps" in url else host
 
 
 def command(*more: str) -> list[str]:
@@ -29,19 +23,12 @@ def command(*more: str) -> list[str]:
             "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", "--force-renderer-accessibility", *more]
 
 
-async def finds(host: str) -> bool:
-    try:
-        await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, 443), 8)
-        return True
-    except (OSError, asyncio.TimeoutError):
-        return False
-
-
 class Browser:
     def __init__(self):
         self._opening = asyncio.Lock()
         self._rooms: dict[str, asyncio.Lock] = {}
         self._windows: dict[str, int] = {}
+        self.refused: set[str] = set()  # sites that ask this new Chrome whether it is a robot
 
     def window_of(self, ctx, site: str) -> Window | None:
         wanted = self._windows.get(site)
@@ -55,14 +42,16 @@ class Browser:
             if old and not fresh:
                 ctx.desktop.activate(old.id)
                 return old
-            if not await finds(host):
-                if await finds("www.google.com"):
-                    raise Failed(f"There's no website called {site}.")
-                raise Failed("There's no internet right now. Say “try again” in a moment.")
+            known = asyncio.create_task(finds(host))  # Chrome doesn't have to wait for this
             window = await self._new_window(ctx, url, site)
             if old:
                 ctx.desktop.close(old.id)
-            await self._loaded(ctx, window.id, host, site)
+            await loaded(ctx, window.id, url, site, known)
+            if known.done() and not known.result():
+                ctx.desktop.close(window.id)
+                if await finds("www.google.com"):
+                    raise Failed(f"There's no website called {site}.")
+                raise Failed("There's no internet right now. Say “try again” in a moment.")
             return window
 
     async def _new_window(self, ctx, url: str, site: str) -> Window:
@@ -76,22 +65,3 @@ class Browser:
             self._windows[site] = window.id
         ctx.desktop.activate(window.id)
         return window
-
-    async def _loaded(self, ctx, wid: int, host: str, site: str) -> None:
-        """Until a page has arrived, Chrome shows its address as the title."""
-        bare = re.sub(r"^www\.", "", host)
-
-        def ready():
-            window = next((w for w in ctx.desktop.windows() if w.id == wid), None)
-            if window is None:
-                raise Failed(f"The {site} window was closed.")
-            title = ENDING.sub("", window.title).strip()
-            return title and title not in ("New Tab", "Untitled", "about:blank", "Google Chrome") and not re.match(
-                rf"(?:https?://)?(?:www\.)?{re.escape(bare)}(?:/|$)", title)
-
-        try:
-            await ctx.wait_until(ready, site, 60)
-        except Failed as error:
-            if "closed" in str(error):
-                raise
-            raise Failed(f"{site} didn't open in a minute. Say “try again” when the internet is better.") from None

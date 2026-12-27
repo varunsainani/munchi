@@ -34,7 +34,7 @@ if ! python3 -c 'import gi._gi_cairo' 2>/dev/null; then
   fi
 fi
 
-say "Speech models (about 560 MB the first time)"
+say "Speech model (about 460 MB the first time)"
 mkdir -p "$models"
 fetch() { # release, file, what it becomes
   [ -e "$models/$3" ] && { echo "  have $3"; return; }
@@ -46,8 +46,6 @@ fetch() { # release, file, what it becomes
   esac
 }
 fetch asr-models sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
-fetch speech-enhancement-models sherpa-onnx-voxlock-int8.tar.bz2 sherpa-onnx-voxlock-int8
-fetch speaker-recongition-models 3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx 3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx
 
 say "The munchi command"
 mkdir -p "$HOME/.local/bin"

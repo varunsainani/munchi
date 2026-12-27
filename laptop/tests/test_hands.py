@@ -82,6 +82,16 @@ async def test_never_works_in_a_terminal(app):
     assert not ok and "terminal" in text
 
 
+@pytest.mark.parametrize("profile,fine", [("Work", True), ("campus.edu (Nadia)", True), ("campus.edu (Bilal)", False), ("", False)])
+async def test_only_works_in_the_profiles_the_user_allowed(app, profile, fine):
+    app.settings.values["HANDS_PROFILES"] = "Work | campus.edu (Nadia)"
+    app.desktop.open[app.window.id] = Window(app.window.id, "Mail", "google-chrome google-chrome", 7)
+    if profile:
+        app.recent.add("site", "mail", app.window.id, profile=profile)
+    ok, text = await say(app, "click compose")
+    assert ok is fine and bool(app.state["pressed"]) is fine
+
+
 def brain_says(app, *rounds):
     """The brain's answers, one list of moves per question."""
     answers, asked = list(rounds), []
@@ -131,3 +141,9 @@ async def test_the_second_half_of_a_request_is_not_forgotten(app, monkeypatch):
 
 async def _calculator():
     return type("App", (), {"get_name": lambda self: "Calculator"})()
+
+
+async def test_a_press_that_finishes_the_task_ends_it(app):
+    brain_says(app, [("operate", {"goal": "open the first thing"})], [("press", {"number": 0, "last": "yes"})], [("give_up", {"reason": "should not be asked again"})])
+    ok, text = await say(app, "open the first thing in here and be done")
+    assert ok and app.state["pressed"] == [ITEMS[0].name] and ITEMS[0].name in text

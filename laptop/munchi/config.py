@@ -21,7 +21,9 @@ SETTINGS_TEMPLATE = """\
 # Brain: free key from https://aistudio.google.com/apikey
 GEMINI_API_KEY=
 # Tried in this order. The next one starts when one is busy or slow
-GEMINI_MODELS=gemini-3.5-flash-lite,gemini-helium,gemini-3.8-flash
+GEMINI_MODELS=gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite
+# A sharper ear: the recording of each command goes to Groq or Google. "no" keeps all sound on the laptop
+HEAR_ONLINE=yes
 # "yes" also sends the recording of hard commands, which helps with names
 SEND_VOICE_TO_BRAIN=no
 # Backup brain: free key from https://console.groq.com/keys
@@ -33,6 +35,9 @@ RELAY_URL=
 
 # Always open websites in this Chrome profile of yours. Empty means Munchi's own Chrome
 CHROME_PROFILE=
+
+# Your Chrome profiles in which Munchi may press things and read pages, separated by |
+HANDS_PROFILES=
 
 # WhatsApp test number from Meta
 WHATSAPP_TOKEN=

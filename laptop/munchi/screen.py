@@ -77,6 +77,12 @@ def look(pid: int, title: str, screen: tuple[int, int], whole: bool = False) -> 
     return [], ""
 
 
+def tabs(pid: int, title: str) -> tuple[int, str]:
+    """How many tabs a Chrome window has, and the address it shows. (0, "") if it can't be told for sure."""
+    answer = EYES.ask(do="tabs", pid=pid, title=title)
+    return answer.get("tabs", 0), answer.get("address", "")
+
+
 def press(item: Item) -> bool:
     """Presses without the mouse, where the app allows it."""
     turn, number = item.ref

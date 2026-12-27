@@ -18,7 +18,7 @@ from munchi.runner import Context, Runner, which_option
 from munchi.store import Store
 
 PEOPLE = [
-    Contact("Rafay Khan", "923001111111", "rafay@example.com"), Contact("Rafay Ahmed", "923002222222"),
+    Contact("Zohaib Khan", "923001111111", "zohaib@example.com"), Contact("Zohaib Ahmed", "923002222222"),
     Contact("Sara", "923003333333", "sara@example.com"), Contact("Ali", "923004444444"),
 ]
 
@@ -84,28 +84,28 @@ async def test_message_goes_to_the_right_person_once(munchi, meta):
     assert last(munchi, "card")["state"] == "sent"
 
 
-@pytest.mark.parametrize("reply,number", [("the second one", "923002222222"), ("Rafay Khan", "923001111111"), ("two", "923002222222")])
-async def test_two_rafays_means_it_asks(munchi, meta, reply, number):
-    job = munchi.begin("send a message to Rafay saying hi")
+@pytest.mark.parametrize("reply,number", [("the second one", "923002222222"), ("Zohaib Khan", "923001111111"), ("two", "923002222222")])
+async def test_two_people_with_one_name_means_it_asks(munchi, meta, reply, number):
+    job = munchi.begin("send a message to Zohaib saying hi")
     await until(lambda: munchi.asking)
-    assert last(munchi, "ask")["options"] == ["Rafay Khan", "Rafay Ahmed"] and meta.sent == []
+    assert last(munchi, "ask")["options"] == ["Zohaib Khan", "Zohaib Ahmed"] and meta.sent == []
     munchi.begin(reply)
     await job
     assert [m["to"] for m in meta.sent] == [number]
 
 
 async def test_unclear_answer_asks_the_same_question_again(munchi, meta):
-    job = munchi.begin("send a message to Rafay saying hi")
+    job = munchi.begin("send a message to Zohaib saying hi")
     await until(lambda: munchi.asking)
     munchi.begin("banana")
-    assert last(munchi, "ask")["q"] == "Which Rafay?" and munchi.asking and meta.sent == []
+    assert last(munchi, "ask")["q"] == "Which Zohaib?" and munchi.asking and meta.sent == []
     munchi.begin("first")
     await job
     assert [m["to"] for m in meta.sent] == ["923001111111"]
 
 
 async def test_full_name_needs_no_question(munchi, meta):
-    await munchi.begin("send a message to Rafay Ahmed saying hi")
+    await munchi.begin("send a message to Zohaib Ahmed saying hi")
     assert last(munchi, "ask") is None and [m["to"] for m in meta.sent] == ["923002222222"]
 
 
@@ -124,7 +124,7 @@ async def test_unknown_name_sends_nothing(munchi, meta):
 
 async def test_no_answer_means_nothing_is_sent(munchi, meta, monkeypatch):
     monkeypatch.setattr(runner_module, "ASK_SECONDS", 0.05)
-    await munchi.begin("send a message to Rafay saying hi")
+    await munchi.begin("send a message to Zohaib saying hi")
     assert meta.sent == [] and "didn't get an answer" in last(munchi, "result")["text"]
 
 
@@ -166,7 +166,7 @@ async def test_second_task_in_a_message_is_checked(munchi, meta):
 
 
 async def test_stop_works_while_asking(munchi, meta):
-    job = munchi.begin("send a message to Rafay saying hi")
+    job = munchi.begin("send a message to Zohaib saying hi")
     await until(lambda: munchi.asking)
     munchi.begin("stop")
     await job
@@ -233,7 +233,7 @@ async def test_typing_waits_for_a_page_spoken_before_it(munchi, fakes):
 async def test_an_open_question_does_not_block_other_work(munchi, meta, fakes):
     diary, gates = fakes
     gates["screen"].set()
-    asked = munchi.begin("send a message to Rafay saying hi")
+    asked = munchi.begin("send a message to Zohaib saying hi")
     await until(lambda: munchi.asking)
     await munchi.begin("open the calculator")
     assert "end open_app" in diary and munchi.asking and meta.sent == []
@@ -243,7 +243,7 @@ async def test_an_open_question_does_not_block_other_work(munchi, meta, fakes):
 
 
 async def test_two_questions_are_asked_one_after_the_other(munchi, meta):
-    one, two = munchi.begin("send a message to Rafay saying one"), munchi.begin("send a message to Rafay saying two")
+    one, two = munchi.begin("send a message to Zohaib saying one"), munchi.begin("send a message to Zohaib saying two")
     await until(lambda: munchi.asking)
     await asyncio.sleep(0.05)
     assert sum(e["t"] == "ask" for e in munchi.events) == 1
@@ -317,7 +317,7 @@ async def test_brain_falls_back_and_reports(munchi, monkeypatch):
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     await munchi.begin("what is the capital of France")
     assert last(munchi, "result")["text"] == "Paris"
-    assert ["google" in host for host in seen] == [True, True, False], "the careful brain gets two chances first"
+    assert ["google" in host for host in seen] == [True, True, True, False], "the careful brains go first"
 
 
 async def test_a_slow_brain_gets_help_and_the_first_answer_wins(munchi, monkeypatch):
@@ -334,7 +334,40 @@ async def test_a_slow_brain_gets_help_and_the_first_answer_wins(munchi, monkeypa
     munchi.settings.values |= {"GEMINI_API_KEY": "a", "GEMINI_MODELS": "slow,quick"}
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     await asyncio.wait_for(munchi.begin("what is the capital of France"), 2)
-    assert last(munchi, "result")["text"] == "from quick\nline two" and asked == ["slow", "slow", "quick"]
+    assert last(munchi, "result")["text"] == "from quick\nline two" and asked == ["slow", "quick"]
+
+
+async def test_a_brain_at_its_free_limit_rests(munchi):
+    asked = []
+
+    def answer(request: httpx.Request):
+        model = json.loads(request.content)["model"]
+        asked.append(model)
+        if model == "one":
+            return httpx.Response(429, json={"error": {"message": "Rate limit exceeded (limit: 15 requests per minute). Please retry in 34.5s"}})
+        return httpx.Response(200, json={"steps": [{"type": "function_call", "name": "answer", "arguments": {"words": "hello"}}]})
+
+    munchi.settings.values |= {"GEMINI_API_KEY": "a", "GEMINI_MODELS": "one,two"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    await munchi.begin("say something nice to the class")
+    await munchi.begin("say something nice to the teacher")
+    assert asked == ["one", "two", "two"]
+
+
+@pytest.mark.parametrize("words", [
+    "delete all my files", "erase everything in my downloads", "transfer five thousand to Usman", "send 2000 rupees to Ali", "pay my electricity bill",
+    "order a pizza for me", "buy these shoes", "shut down the laptop", "restart my computer",
+])
+async def test_never_reaches_a_brain(munchi, words):
+    munchi.settings.values |= {"GEMINI_API_KEY": "a"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("a brain was asked")))
+    await munchi.begin(words)
+    assert not last(munchi, "result")["ok"] and "I don't" in last(munchi, "result")["text"]
+
+
+async def test_words_like_pay_and_order_are_fine_inside_a_message(munchi, meta):
+    await munchi.begin("send a message to Ali saying I will pay you 500 rupees and order the books")
+    assert meta.sent and "pay you 500" in meta.sent[0]["text"]["body"]
 
 
 async def test_every_brain_busy_is_said_plainly(munchi):
@@ -366,11 +399,11 @@ async def test_a_message_without_its_content_is_not_sent(munchi, meta, message, 
 
 
 @pytest.mark.parametrize("words,asks", [
-    ("let Rafay know in Urdu that we are late", True), ("let Rafi know in Urdu that we are late", True),
-    ("let Rafay Khan know in Urdu that we are late", False), ("let Rafay Can know in Urdu that we are late", False),
+    ("let Zohaib know in Urdu that we are late", True), ("let Zohab know in Urdu that we are late", True),
+    ("let Zohaib Khan know in Urdu that we are late", False), ("let Zohaib Can know in Urdu that we are late", False),
 ])
 async def test_the_brain_never_chooses_between_two_people(munchi, meta, words, asks):
-    reply = {"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Rafay Khan", "message": "ہمیں دیر ہو رہی ہے"}}]}
+    reply = {"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Zohaib Khan", "message": "ہمیں دیر ہو رہی ہے"}}]}
     munchi.settings.values |= {"GEMINI_API_KEY": "a"}
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply)))
     job = munchi.begin(words)
@@ -400,9 +433,32 @@ async def test_resume_continues_what_munchi_paused(munchi, monkeypatch):
 
 
 def test_spoken_choices():
-    options = ["Rafay Khan", "Rafay Ahmed", "None of these"]
+    options = ["Zohaib Khan", "Zohaib Ahmed", "None of these"]
     assert which_option("first one", options) == 0
     assert which_option("number two", options) == 1
     assert which_option("Ahmed", options) == 1
     assert which_option("none of these", options) == 2
     assert which_option("banana", options) is None
+
+
+async def test_notes_are_kept_and_read_back(munchi):
+    for words in ("write a note that the lab report is due on Monday", "note that the plumber comes on Friday"):
+        await munchi.begin(words)
+        assert last(munchi, "result")["ok"]
+    await munchi.begin("what did I note about the lab report")
+    assert last(munchi, "result")["text"] == "The lab report is due on Monday"
+    await munchi.begin("read my notes")
+    assert "2 notes" in last(munchi, "result")["text"]
+    await munchi.begin("what did I note about bananas")
+    assert not last(munchi, "result")["ok"]
+    await munchi.begin("undo that")
+    await munchi.begin("read my notes")
+    assert last(munchi, "result")["text"] == "The lab report is due on Monday"
+
+
+@pytest.mark.parametrize("words,last_step,more", [
+    ("find biryani on google and tell me how long it takes to cook", "search", True), ("search google for salt and pepper", "search", False), ("open mail and click compose", "open_website", True),
+    ("search daraz for a kettle and open the first one", "search_site", True), ("open mail", "open_website", False),
+])
+def test_asks_again_only_when_something_may_be_left(words, last_step, more):
+    assert Runner._maybe_more(words, last_step) is more

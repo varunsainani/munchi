@@ -16,10 +16,15 @@ NUMBER_WORD = r"(?:%s)" % "|".join([*ONES, *TENS, *BIG])
 
 NOT_A_NUMBER = "another|this|that|next|last|the|which|other|different|new|old|same|first|second|third|previous|better|good|nice|every|any|some|no"
 
+SCALE = {**BIG, "hundred": 100, "thousand": 1000, "lakh": 100_000, "lac": 100_000, "million": 1_000_000, "crore": 10_000_000}
+
 
 def digits(text: str) -> str:
     """'fifty percent' becomes '50 percent' and '2,000' becomes '2000'."""
     text = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", text)
+    # "3 lakh" and "2 thousand 5 hundred" from a recogniser that writes digits
+    part = rf"(\d+(?:\.\d+)?)\s+({'|'.join(SCALE)})s?\b"
+    text = re.sub(rf"\b{part}(?:\s+(?:and\s+)?{part})*".replace("(\\d", "(?:\\d"), lambda m: str(round(sum(float(n) * SCALE[big.lower()] for n, big in re.findall(part, m[0], re.I)))), text, flags=re.I)
     # In "another one" and "one more time" it is not a number.
     text = re.sub(rf"\b({NOT_A_NUMBER})\s+one\b(?!\s+(?:hundred|thousand|lakh|lac)\b)|\bone(?=\s+more\b)", lambda m: f"{m[1]} \0" if m[1] else "\0", text, flags=re.I)
 
@@ -41,8 +46,6 @@ def digits(text: str) -> str:
         return " ".join([*before, str(total + current)])
 
     text = re.sub(rf"\b{NUMBER_WORD}(?:(?:\s+and\s+|[\s-]+){NUMBER_WORD})*\b", swap, text, flags=re.I)
-    # "2 thousand" from a recogniser that writes digits
-    text = re.sub(r"\b(\d+)\s+(thousand|lakh|lac|hundred)\b", lambda m: str(int(m[1]) * BIG[m[2].lower()]), text, flags=re.I)
     return text.replace("\0", "one")
 
 
@@ -93,12 +96,17 @@ def when(text: str, now: datetime | None = None) -> datetime | None:
 
 
 def skeleton(name: str) -> str:
-    """Consonants only, so 'Raffay', 'Rafay' and 'Rafi' look alike. V, W and B sound the same in many accents here."""
+    """Consonants only, so 'Zohaaib', 'Zohaib' and 'Zohab' look alike. V, W and B sound the same in many accents here."""
     name = re.sub(r"[^a-z ]", "", name.lower())
     for a, b in (("ph", "f"), ("ck", "k"), ("q", "k"), ("c", "k"), ("z", "s"), ("w", "v"), ("b", "v"), ("sh", "s"), ("th", "t")):
         name = name.replace(a, b)
     name = re.sub(r"(?<=\w)[aeiouyh]", "", name)
     return re.sub(r"(.)\1+", r"\1", name)
+
+
+def first_sentence(text: str) -> str:
+    """'It is Rs. 679. Another costs more.' gives 'It is Rs. 679.'"""
+    return re.split(r"(?<=[.!?])(?<!\bRs\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bSt\.)(?<!\bNo\.)(?<!\bMrs\.)\s+(?=[\"“(]?[A-Z])", text.strip())[0]
 
 
 def likeness(said: str, name: str) -> float:

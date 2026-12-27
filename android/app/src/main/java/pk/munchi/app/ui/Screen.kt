@@ -91,7 +91,6 @@ fun MunchiScreen(model: MunchiModel) {
     Box(Modifier.fillMaxSize().background(dye.cloth).weave(dye.words)) {
         when {
             !model.paired -> PairPage(model, dye)
-            model.learned != null -> LearnPage(model, dye)
             else -> Home(model, dye) { page = it }
         }
         AnimatedVisibility(page != Page.None, enter = slideInVertically(tween(320)) { it } + fadeIn(), exit = slideOutVertically(tween(260)) { it } + fadeOut()) {
@@ -212,14 +211,6 @@ private fun Idle(model: MunchiModel, dye: Dye) {
     Text("Tap and speak", style = Type.loud, color = dye.words)
     AnimatedContent(idea, transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(250)) }, label = "idea") {
         Text("“${IDEAS[it]}”", style = Type.body, color = dye.words, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-    }
-    val laptop = model.laptop
-    if (model.linkState == LinkState.Ready && laptop != null && !laptop.knowsVoice) {
-        Box(
-            Modifier.clip(RoundedCornerShape(26.dp)).background(dye.thread).clickable(role = Role.Button) { model.startLearning() }
-                .heightIn(min = 52.dp).padding(horizontal = 22.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text("Teach Munchi your voice", style = Type.firm, color = Ink) }
     }
 }
 
@@ -342,41 +333,4 @@ fun BigButton(text: String, cloth: Color, words: Color, onTap: () -> Unit) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(cloth).clickable(role = Role.Button, onClick = onTap).heightIn(min = 60.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = Type.firm, color = words) }
-}
-
-// Learning the owner's voice
-
-private val SENTENCES = listOf(
-    "Munchi, open YouTube and play my favourite song.",
-    "Send a message to my friend saying I will be there in ten minutes.",
-    "Set the volume to fifty percent and turn on dark mode.",
-    "Remind me to call the supplier tomorrow morning at nine.",
-    "Take a screenshot, then open the calculator on my laptop.",
-)
-
-@Composable
-private fun LearnPage(model: MunchiModel, dye: Dye) {
-    BackHandler { model.stopLearning() }
-    val done = model.learned ?: return
-    val tap = rememberMicGate { model.tapLearning() }
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 34.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(34.dp))
-        Text("Your voice", style = Type.page, color = dye.words)
-        Text("Read each sentence in your normal voice. Munchi will only listen to you.", style = Type.body, color = dye.words, textAlign = TextAlign.Center)
-        Spacer(Modifier.weight(1f))
-        Text("“${SENTENCES[done.coerceAtMost(SENTENCES.lastIndex)]}”", style = Type.loud, color = dye.words, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text("${done + 1} of ${SENTENCES.size}", style = Type.firm, color = dye.words)
-        Spacer(Modifier.height(8.dp))
-        Text(model.note, style = Type.body, color = dye.words, textAlign = TextAlign.Center, minLines = 2)
-        Spacer(Modifier.weight(1f))
-        Band(model.mood, model.micOn, model.level, dye, 240.dp, if (model.micOn) "I'm done reading" else "Start reading", tap)
-        Text(if (model.micOn) "Tap when you've read it" else "Tap, then read it aloud", style = Type.body, color = dye.words)
-        Spacer(Modifier.height(10.dp))
-        Quiet("Not now", dye) { model.stopLearning() }
-        Spacer(Modifier.height(28.dp))
-    }
 }

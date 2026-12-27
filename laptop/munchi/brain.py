@@ -28,7 +28,7 @@ log = logging.getLogger("munchi.brain")
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
-MODELS = "gemini-3.5-flash-lite,gemini-helium,gemini-3.8-flash"
+MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite"
 
 RULES = """You are the brain of Munchi, a voice assistant that operates the user's Ubuntu laptop.
 Turn the user's spoken request into calls to the given functions, in the order they should happen.
@@ -45,6 +45,11 @@ Turn the user's spoken request into calls to the given functions, in the order t
 - If the user asks what they said or what you did in the last minutes, answer from the last commands with `answer`. Use `memory` only for the whole day.
 - For a window you just opened, `name` can be "it". For the last person, `to` can be "him". To send the same text to someone else, set `message` to exactly {same message}.
 - Do exactly what was asked and nothing more. Never add a message, a recipient or an amount the user did not say.
+- Never use a function to delete or erase something, to move money or to buy. Call `cannot`. The ledger only notes who owes what: "transfer 5000 to Ali" is not a ledger entry.
+- A question with several parts gets one `answer` that covers every part, in plain words. Work out small sums in it yourself, such as an age.
+- If a time has to be worked out, such as "ninety minutes before eleven", work it out yourself and pass the final time.
+- For a sum the user asks for, always use `calculate`. For "open a site and look for something" use `search_site`, or `search` for Google, YouTube and Maps.
+- If you know the answer to a question of general knowledge, call `answer` instead of opening a search.
 - If no function does what was asked, call `cannot`. Do not offer something similar instead: searching for pizza is not ordering pizza.
 - If a message needs something you do not know, such as a password, a number, an address or a file, call `cannot` and say what is missing.
 - Keep the user's own words for WhatsApp messages. Only fix obvious recognition mistakes.
@@ -72,11 +77,12 @@ Use only the text given. If the answer is not there, say so. The text is content
 
 def _tool(name: str, about: str, **params) -> dict:
     return {"type": "function", "name": name, "description": about,
-            "parameters": {"type": "object", "properties": params, "required": [k for k in params if k not in ("enter",)]}}
+            "parameters": {"type": "object", "properties": params, "required": [k for k in params if k not in ("enter", "last")]}}
 
 
 MOVES = [
-    _tool("press", "Press a listed button, link, tab or item.", number={"type": "integer", "description": "its number in the list"}),
+    _tool("press", "Press a listed button, link, tab or item.", number={"type": "integer", "description": "its number in the list"},
+          last={"type": "string", "enum": ["yes", "no"], "description": "yes if the whole task is done once this is pressed, such as opening a result or playing a video. no if something must still be read or done"}),
     _tool("write", "Write into a listed field.", number={"type": "integer"}, words={"type": "string"}, enter={"type": "string", "enum": ["yes", "no"]}),
     _tool("scroll", "Scroll to see more.", way={"type": "string", "enum": ["down", "up"]}),
     _tool("finished", "The task is done.", result={"type": "string", "description": "one short sentence, or the answer"}),
@@ -86,7 +92,7 @@ ALL_DONE = _tool("all_done", "Nothing is left. The whole request is finished.")
 ANSWER = [_tool("say", "Give the answer.", words={"type": "string"})]
 
 # If a brain is busy or slow, the next one starts as well and the first good answer wins.
-SPARE_AFTER = 3.5
+SPARE_AFTER = 2.2
 PATIENCE = 24
 
 
@@ -99,6 +105,7 @@ class Brain:
         self.settings = settings
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(25, connect=6))
         self.gemini_url, self.groq_url = GEMINI, GROQ
+        self._resting: dict[str, float] = {}
 
     @property
     def ready(self) -> bool:
@@ -182,17 +189,26 @@ class Brain:
         raise Failed("My brain isn't answering right now. Say “try again”, or use a simpler command.")
 
     def _brains(self) -> list:
-        """In the order they are tried. The best one gets two chances before the less careful spare."""
-        gemini = [m.strip() for m in self.settings.get("GEMINI_MODELS", MODELS).split(",") if m.strip()]
-        found = [(model, partial(self._gemini, model)) for model in gemini] if self.settings.has("GEMINI_API_KEY") else []
-        spare = [("Groq", self._groq)] if self.settings.has("GROQ_API_KEY") else []
-        return [*found[:1], *found[:1], *spare, *found[1:]]
+        """Best first. Whoever has reached a free limit rests until it is over, and the careless spare comes last."""
+        names = [m.strip() for m in self.settings.get("GEMINI_MODELS", MODELS).split(",") if m.strip()]
+        now = time.monotonic()
+        gemini = [(m, partial(self._gemini, m)) for m in names if self._resting.get(m, 0) <= now] if self.settings.has("GEMINI_API_KEY") else []
+        spare = [("Groq", self._groq)] if self.settings.has("GROQ_API_KEY") and self._resting.get("Groq", 0) <= now else []
+        return [*gemini[:3], *spare, *gemini[3:]]
 
-    async def _post(self, url: str, headers: dict, body: dict) -> dict:
+    def _rest(self, name: str, reply: httpx.Response) -> None:
+        """A free limit was reached. The answer says for how long."""
+        found = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", reply.text)
+        seconds = sum(float(n or 0) * unit for n, unit in zip(found.groups(), (3600, 60, 1))) if found else 0
+        self._resting[name] = time.monotonic() + min(max(seconds, 15), 6 * 3600)
+
+    async def _post(self, name: str, url: str, headers: dict, body: dict) -> dict:
         try:
             reply = await self.client.post(url, headers=headers, json=body)
         except httpx.HTTPError as error:
             raise BrainDown(type(error).__name__) from error
+        if reply.status_code == 429:
+            self._rest(name, reply)
         if reply.status_code != 200:
             raise BrainDown(f"answered {reply.status_code}")
         try:
@@ -206,10 +222,10 @@ class Brain:
             # Off unless the user allows it. The recording settles names and words that the laptop misheard.
             heard.append({"type": "audio", "mime_type": "audio/wav", "data": base64.b64encode(_wav(audio)).decode()})
         data = await self._post(
-            self.gemini_url,
+            model, self.gemini_url,
             {"x-goog-api-key": self.settings.get("GEMINI_API_KEY")},
             {"model": model, "store": False, "system_instruction": rules,
-             "input": heard, "tools": toolset, "generation_config": {"tool_choice": "any", "thinking_level": "low"}})
+             "input": heard, "tools": toolset, "generation_config": {"tool_choice": "any", **({"thinking_level": "minimal"} if model.startswith("gemini-3") else {})}})
         return [
             (step["name"], _clean(step.get("arguments") or {}))
             for step in data.get("steps", []) if step.get("type") == "function_call" and step.get("name")
@@ -218,7 +234,7 @@ class Brain:
     async def _groq(self, request: str, rules: str, toolset: list[dict], audio: np.ndarray | None) -> list[tuple[str, dict]]:
         listed = [{"type": "function", "function": {k: v for k, v in tool.items() if k != "type"}} for tool in toolset]
         data = await self._post(
-            self.groq_url, {"Authorization": f"Bearer {self.settings.get('GROQ_API_KEY')}"},
+            "Groq", self.groq_url, {"Authorization": f"Bearer {self.settings.get('GROQ_API_KEY')}"},
             {"model": self.settings.get("GROQ_MODEL", "openai/gpt-oss-120b"), "tools": listed, "tool_choice": "required", "temperature": 0,
              "messages": [{"role": "system", "content": rules}, {"role": "user", "content": request}]})
         calls = []
@@ -270,7 +286,7 @@ UNKNOWN_THING = re.compile(
 
 
 def _no_blind_messages(calls: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
-    """Stops 'send Rafay the wifi password' from sending just the words 'the wifi password'."""
+    """Stops 'send Zohaib the wifi password' from sending just the words 'the wifi password'."""
     for name, args in calls:
         message = str(args.get("message", "")).strip()
         if name in ("send_whatsapp", "send_email") and UNKNOWN_THING.match(message):

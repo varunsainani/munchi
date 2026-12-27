@@ -15,6 +15,7 @@ from rapidfuzz import fuzz  # noqa: E402
 from ..desktop import launch
 from ..recent import IT
 from .core import Failed, action, choice, text
+from .pages import close_ours, is_users_own
 
 NICKNAMES = {
     "chrome": "google chrome", "browser": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code",
@@ -129,6 +130,11 @@ async def window(ctx, move: str, name: str = "") -> str:
     desk = ctx.desktop
     async with ctx.step(f"{label}: {move}"):
         if move == "close":
+            opened = next((t for t in ctx.recent.things if t.window == target.id), None)
+            if opened and is_users_own(target):
+                if not await close_ours(ctx, target.id):
+                    raise Failed(f"Your own tabs are in that window too, so I left {label} open.")
+                return f"{label} is closed"
             desk.close(target.id)
             try:
                 await ctx.wait_until(lambda: target.id not in {w.id for w in desk.windows()}, f"{label} to close", 6)
@@ -153,10 +159,13 @@ async def close_opened(ctx) -> str:
     if not mine:
         raise Failed("I haven't opened anything that is still open.")
     async with ctx.step("Close what I opened"):
-        for thing in mine:
-            ctx.desktop.close(thing.window)
+        left = [thing for thing in mine if not await close_ours(ctx, thing.window)]
         await ctx.sleep(0.4)
-    return f"Closed {len(mine)} window{'s' if len(mine) != 1 else ''}"
+    closed = len(mine) - len(left)
+    kept = f"I left {left[0].name} open, because your own tabs are in that window" if left else ""
+    if not closed:
+        raise Failed(f"{kept}.")
+    return f"Closed {closed} window{'s' if closed != 1 else ''}" + (f". {kept}" if kept else "")
 
 
 @action("Hide all windows and show the desktop.")

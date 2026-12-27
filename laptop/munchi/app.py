@@ -8,17 +8,21 @@ import platform
 import re
 import time
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 import numpy as np
 
 from . import __version__
+from .actions.pages import keep_addresses_ready
 from .actions.system import SINK, players, volume_now
+from .actions.web import FINDS
 from .brain import Brain
 from .browser import Browser
 from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop, launch, run
-from .hear import Ear, to_float
+from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
 from .link import Link
+from .online_ears import OnlineEars
 from .profiles import profiles
 from .runner import Runner
 from .store import Store
@@ -29,8 +33,9 @@ LONGEST_COMMAND = 30
 QUIET_SECONDS = 3.0
 MOUSE_NUDGE = 80
 HUSHED = 8
-CLIPS_TO_LEARN = 5
 ALARM_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+
+OFTEN_NEEDED = sorted({urlsplit(url).netloc for url in FINDS.values()} | {"api.groq.com", "generativelanguage.googleapis.com", "www.google.com", "i.ytimg.com"})
 
 
 class Munchi:
@@ -44,8 +49,6 @@ class Munchi:
         self.runner = Runner(settings, self.store, self.desktop, self.browser, self.emit, Brain(settings), lambda: self.link.via)
         self.ear: Ear | None = None
         self.listening = False
-        self.learning: list[np.ndarray] | None = None
-        self._strangers = 0
         self._quiet = Quiet()
         self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
@@ -57,12 +60,12 @@ class Munchi:
         self.emit({"t": "state", "s": "starting"})
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
-        self.ear = await asyncio.to_thread(Ear, names, self.on_partial)
+        self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
         try:
-            await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse())
+            await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse(), keep_addresses_ready(OFTEN_NEEDED))
         finally:
             await self._unhush()
 
@@ -81,7 +84,7 @@ class Munchi:
             return
         self.emit({
             "t": "welcome", "laptop": platform.node(), "version": __version__, "via": self.link.via,
-            "voice": self.ear.voice.ready, "brain": self.runner.brain.ready,
+            "brain": self.runner.brain.ready,
             "whatsapp": self.settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID"),
             "email": self.settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
             "jobs": [{"j": job.id, "words": job.words} for job in self.runner.jobs.values()], "history": self.store.recent()})
@@ -103,7 +106,7 @@ class Munchi:
             if kind in ("listen", "text"):
                 await self.link.send({"t": "missed", "text": "I'm just waking up. Try again in a moment."})
         elif kind == "listen":
-            self._listen(learn=message.get("mode") == "learn")
+            self._listen()
         elif kind == "done":
             self._finish()
         elif kind == "stop":
@@ -118,12 +121,6 @@ class Munchi:
             self.runner.begin(str(message.get("text", ""))[:2000])
         elif kind == "history":
             await self.link.send({"t": "history", "items": self.store.recent()})
-        elif kind == "learn_cancel":
-            self.learning = None
-        elif kind == "forget_voice":
-            self.ear.voice.forget()
-            self.ear.load_cleaner()
-            await self._welcome()
 
     async def on_audio(self, pcm: bytes) -> None:
         if not self.listening or not self.ear:
@@ -139,8 +136,7 @@ class Munchi:
 
     # Listening
 
-    def _listen(self, learn: bool) -> None:
-        self.learning = (self.learning or []) if learn else None
+    def _listen(self) -> None:
         self._quiet = Quiet()
         self.listening = True
         self._background(self._hush())
@@ -182,17 +178,10 @@ class Munchi:
     async def _understand(self) -> None:
         self.emit({"t": "state", "s": "thinking"})
         await self._unhush()  # before the command runs, because it may be about the volume
-        if self.learning is not None:
-            return await self._learn()
         heard = await self.ear.finish()
-        if not heard.is_owner:
-            self._strangers += 1
-            self._no("That didn't sound like you, so I ignored it." if self._strangers < 2 else
-                     "Still not your voice. If it is you, choose “Listen to anyone” in the app's settings.")
-        elif not heard.text:
+        if not heard.text:
             self._no("I didn't hear anything. Tap and speak again.")
         else:
-            self._strangers = 0
             log.info("heard: %s", heard.text)
             self.emit({"t": "heard", "text": heard.text})
             self.runner.begin(heard.text, heard.audio)
@@ -200,22 +189,6 @@ class Munchi:
     def _no(self, why: str) -> None:
         # Not tied to a job, so it never looks as if a running job had failed.
         self.emit({"t": "missed", "text": why})
-
-    async def _learn(self) -> None:
-        clip = self.ear.take_raw()
-        if clip is None or len(clip) < 16000 * 1.2:
-            why = "I couldn't hear you. Hold the phone closer." if clip is None else "That was too short. Read the whole sentence."
-            self.emit({"t": "learn", "have": len(self.learning), "need": CLIPS_TO_LEARN, "again": True, "why": why})
-            return
-        self.learning.append(clip)
-        if len(self.learning) >= CLIPS_TO_LEARN:
-            clips, self.learning = self.learning, None
-            await self.ear.learn(clips)
-            self.emit({"t": "learn", "have": CLIPS_TO_LEARN, "need": CLIPS_TO_LEARN, "done": True})
-            await self._welcome()
-        else:
-            self.emit({"t": "learn", "have": len(self.learning), "need": CLIPS_TO_LEARN})
-        self.emit({"t": "state", "s": "idle"})
 
     # In the background
 
