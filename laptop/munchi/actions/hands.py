@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 
@@ -13,12 +14,15 @@ from ..screen import Item
 from ..words import first_sentence
 from .core import SCREEN, Failed, action, choice, text
 from .pages import HUMAN, NeedsHuman, is_users_own
+from .web import nth_video
 
 NEVER = re.compile(
     r"\b(?:delete|remove|erase|trash|discard|wipe|format|uninstall|buy|purchase|pay|checkout|check out|place (?:your )?order|order now|withdraw|transfer|"
     r"donate|add card|deactivate|close (?:my )?account|log ?out|sign ?out|unsubscribe|empty (?:bin|trash))\b", re.I)
 SENDS = re.compile(r"^(?:send|post|publish|share|tweet|reply all|submit)\b", re.I)
 MAY_SEND = re.compile(r"\b(?:send|post|publish|share|tweet|reply|submit|message|mail|email|write to|tell|comment)\b", re.I)
+log = logging.getLogger("munchi.hands")
+WHOLE_SCREEN = re.compile(r"\b(?:screen|display|desktop|laptop|(?:do|can) you see|you (?:are )?see(?:ing)?|looking at|windows? (?:is|are)|open (?:right )?now)\b", re.I)
 TERMINAL = re.compile(r"terminal|konsole|xterm|kitty|tilix|alacritty")
 NOT_THERE = re.compile(r"\b(?:not|n't|no)\b.{0,30}\b(?:contain|mention|provide|provided|information|include|list|say|specify|specified|show)", re.I)
 SCREEN_TOO_DARK = 9  # fewer things than this in a Chrome window means its pages are hidden from us
@@ -115,10 +119,12 @@ async def fill(ctx, window: Window, item: Item, words: str, enter: bool) -> None
 
 @action("Press one button, link, tab or menu in the window in front, by its name.", SCREEN, name=text("the words on it, as the user said them"))
 async def click(ctx, name: str) -> str:
+    if played := await nth_video(ctx, name):
+        return played
     window = await front(ctx)
     async with ctx.step(f"Find “{name}”"):
         found = screen.matching(name, (await look(ctx, window))[0])
-    if not found:  # "the first video" is not a name, so look and decide
+    if not found:  # "the first one" is not a name, so look and decide
         return await operate(ctx, f"press or open: {name}")
     async with ctx.step(f"Choose “{name}”"):
         different = list(dict.fromkeys(item.name for item in found))
@@ -160,14 +166,15 @@ async def fill_in(ctx, field: str, words: str, enter: str = "no") -> str:
 async def read_screen(ctx, question: str) -> str:
     window = ctx.desktop.active()
     async with ctx.step("Look at the screen"):
-        words, title = "", window.title if window else ""
-        if window:
+        words, title, began = "", window.title if window else "", time.monotonic()
+        picture = await asyncio.to_thread(screen.picture) if ctx.settings.get("SEE_SCREEN", "yes").lower() != "no" else b""
+        if window and not (picture and WHOLE_SCREEN.search(question)):  # for the screen as a whole the picture says it all
             try:
                 await look(ctx, window)
             except Failed:
                 pass  # its words can't be read, but the picture still shows it
             words = (await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size(), True))[1]
-        picture = await asyncio.to_thread(screen.picture) if ctx.settings.get("SEE_SCREEN", "yes").lower() != "no" else b""
+        log.info("looked at the screen in %.1f s: %s letters, %s", time.monotonic() - began, len(words), "a picture" if picture else "no picture")
         if len(words) < 20 and not picture:
             raise Failed("I can't see anything I could read.")
     async with ctx.step("Work out the answer"):
@@ -193,6 +200,8 @@ STEPS = 12
     goal=text("the whole task in one or two sentences, with every detail the user gave"),
 )
 async def operate(ctx, goal: str) -> str:
+    if played := await nth_video(ctx, goal):
+        return played
     done, stuck, title = [], 0, None
     for _ in range(STEPS):
         window = await front(ctx)

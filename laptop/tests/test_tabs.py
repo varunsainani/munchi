@@ -309,3 +309,35 @@ def test_chrome_adds_words_to_its_name(name, title, same):
     from munchi.eyes import same_title
 
     assert same_title(name, title) is same
+
+
+@pytest.fixture
+def tube(desk, monkeypatch):
+    async def videos(query):
+        return [(f"{query[:3]}{n:08d}", f"{query} number {n}") for n in range(1, 4)]
+
+    async def playing(*_):
+        pass
+
+    monkeypatch.setattr(web, "find_videos", videos)
+    monkeypatch.setattr(web, "really_playing", playing)
+    return desk
+
+
+@pytest.mark.parametrize("call", [("click", {"name": "the second video"}), ("operate", {"goal": "Play the second video"})])
+async def test_the_second_video_of_the_search_plays_in_the_same_window(tube, call):
+    await tube.begin_calls("search youtube for coke studio", [("search", {"query": "coke studio", "where": "youtube"})]).task
+    await tube.begin_calls("play the second video", [call]).task
+    assert last(tube, "result")["text"] == "Playing coke studio number 2" and len(mine(tube)) == 1
+
+
+async def test_the_first_video_may_be_playing_already(tube):
+    await tube.begin("play lofi")
+    await tube.begin("play the first video")
+    assert "already on" in last(tube, "result")["text"] and len(mine(tube)) == 1
+
+
+async def test_opening_youtube_and_clicking_for_a_song_becomes_playing_it(tube):
+    await tube.begin_calls("on the right side open another tab and play a YouTube song", [
+        ("open_website", {"site": "youtube", "another": "yes"}), ("window", {"move": "right"}), ("operate", {"goal": "Play a YouTube song"})]).task
+    assert last(tube, "result")["ok"] and "coke studio" in last(tube, "result")["text"] and tube.placed[-1] == (mine(tube)[0], "right")

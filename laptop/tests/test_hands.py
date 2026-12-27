@@ -169,7 +169,11 @@ async def test_sees_every_window_whoever_opened_it(app, where):
     app.desktop.open[app.window.id] = Window(app.window.id, "Something", where, 7)
     asked = brain_says(app, [("read_screen", {"question": "what is on the screen"})], [("say", {"words": "Your mail is open. There are 12 unread."})])
     ok, text = await say(app, "Munchi what do you see on the screen, tell me")
-    assert ok and text == "Your mail is open." and '"image"' in asked[1] and "Something" in asked[1]
+    assert ok and text == "Your mail is open." and '"image"' in asked[1] and "Something" in asked[1] and "Welcome to your mail" not in asked[1]
+
+    asked = brain_says(app, [("read_screen", {"question": "what does this page say about mail"})], [("say", {"words": "Welcome."})])
+    await say(app, "Munchi what does this page say about mail then")
+    assert "Welcome to your mail" in asked[1], "a question about a page needs its words"
 
 
 async def test_no_picture_if_the_user_does_not_want_one(app):

@@ -257,11 +257,34 @@ async def search(ctx, query: str, where: str = "google", profile: str = "", anot
     return f"Here's what I found for {query}"
 
 
-@action("Find a song or video on YouTube and play it.", WEB, query=text("the song, video or channel"), profile=PROFILE)
+SOME_SONG = re.compile(r"(?:(?:a|any|some|the|one|good|nice|youtube|random) )*(?:song|songs|music|video|videos|something)?", re.I)
+
+
+@action("Find a song or video on YouTube and play it. Always use this to play something, also for just 'play a song'. It opens YouTube by itself.", WEB, query=text("the song, video, singer or channel. 'song' if they name none"), profile=PROFILE)
 async def play_video(ctx, query: str, profile: str = "") -> str:
+    if SOME_SONG.fullmatch(query.strip()):
+        query = "coke studio pakistan best songs"  # nothing was named, so something most people here enjoy
     async with ctx.step(f"Find {query} on YouTube"):
         found = await find_videos(query)
     return await _play(ctx, found[0], query, usual(ctx, profile), [found[0][0]])
+
+
+NTH = re.compile(r"\b(?P<n>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|top)\s+(?:youtube\s+)?(?:video|song|one|result|clip)\b", re.I)
+
+
+async def nth_video(ctx, said: str) -> str | None:
+    """'Play the first video' after a YouTube search or song. None if that is not what is on the screen."""
+    found, last = NTH.search(said), ctx.recent.last("site", "video", windows=ctx.open_windows())
+    if not found or not last or "youtube.com" not in last.details.get("url", "") or not last.details.get("query"):
+        return None
+    place = {"f": 0, "1": 0, "t": 0, "s": 1, "2": 1}.get(found["n"][0].lower(), 0)
+    place = {"third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4}.get(found["n"].lower(), place)
+    async with ctx.step(f"Find the {found['n'].lower()} video"):
+        videos = await find_videos(last.details["query"])
+    video = videos[min(place, len(videos) - 1)]
+    if last.kind == "video" and last.details.get("video") == video[0]:
+        return f"{video[1][:60]} is already on"
+    return await _play(ctx, video, last.details["query"], last.details.get("profile", ""), [video[0]])
 
 
 @action(

@@ -493,6 +493,11 @@ OPENS = ("open_website", "search", "search_site", "play_video", "play_more", "op
 
 def in_order(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
     """'On the right side open another tab' places the new window, so it has to be there first."""
+    if any(name == "open_website" and "youtube" in str(args.get("site", "")).lower() for name, args in calls):
+        # Opening YouTube and then clicking around for a song is the slow way to play one.
+        song = next((re.match(r"(?:find and )?play (?P<q>.+?)(?: (?:in|on|from) .*)?$", str(args.get("goal", "")).strip(" ."), re.I) for name, args in calls if name == "operate"), None)
+        if song:
+            calls = [("play_video", {"query": song["q"]}) if name == "operate" else (name, args) for name, args in calls if name != "open_website"]
     places = lambda call: call[0] == "window" and call[1].get("move") in ("left", "right", "maximise")  # noqa: E731
     fresh = lambda call: call[0] in OPENS or call == ("shortcut", {"what": "new_tab"})  # noqa: E731
     first = next((i for i, call in enumerate(calls) if places(call)), None)
