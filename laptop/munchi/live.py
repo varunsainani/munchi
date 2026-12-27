@@ -30,7 +30,7 @@ MODEL = "gemini-4-live"
 SETUP_SECONDS = 9
 REST_SECONDS = 120  # after a refusal the backup takes over for this long
 KEEP_ALIVE = 30
-ANSWER_SECONDS = 4
+ANSWER_SECONDS = 2.5
 LONGEST_WAIT = 300  # pieces of sound kept while connecting, 30 seconds
 
 LISTENING = """
@@ -227,7 +227,7 @@ class LiveEar:
             "model": f"models/{self.settings.get('LIVE_MODEL', MODEL)}", "generationConfig": {"responseModalities": ["AUDIO"]},
             "systemInstruction": {"parts": [{"text": RULES + LISTENING + self.situation()}]},
             "tools": [{"functionDeclarations": [*functions, *({**extra, "behavior": "NON_BLOCKING"} for extra in (CHOOSE, REST))]}],
-            "inputAudioTranscription": {}, "contextWindowCompression": {"slidingWindow": {}},
+            "inputAudioTranscription": {"customVocabulary": self.words[:100]} if self.words else {}, "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": {"handle": self._handle} if self._handle else {},
             "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}, "activityHandling": "NO_INTERRUPTION"},
         }

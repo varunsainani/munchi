@@ -24,6 +24,7 @@ class Profile:
     name: str
     person: str
     label: str
+    full: str = ""  # the person's whole name
 
 
 def profiles(chrome: Path | None = None) -> list[Profile]:
@@ -33,11 +34,11 @@ def profiles(chrome: Path | None = None) -> list[Profile]:
         return []
     rows = [(folder, str(p.get("name", folder)), str(p.get("gaia_given_name") or p.get("gaia_name") or "")) for folder, p in known.items()]
     shared = Counter(name for _, name, _ in rows)
-    return [Profile(f, n, who, f"{n} ({who or f})" if shared[n] > 1 else n) for f, n, who in rows]
+    return [Profile(f, n, who, f"{n} ({who or f})" if shared[n] > 1 else n, str(known[f].get("gaia_name") or "")) for f, n, who in rows]
 
 
 def _clean(said: str) -> str:
-    said = re.sub(r"\b(?:my|the|google|chrome|profile|account|dot pk|dot com|dot)\b", " ", said.lower())
+    said = re.sub(r"\b(?:my|the|google|chrome|profile|account|window|browser|dot pk|dot com|dot)\b", " ", said.lower())
     return re.sub(r"\s+", " ", said).strip()
 
 
@@ -57,7 +58,7 @@ def matching(said: str, known: list[Profile]) -> list[Profile]:
     short = {p.folder: re.sub(r"\.(?:com|pk|org|net|edu)\b", "", p.name) for p in known}
     # The profile's own name counts first. The person behind it only helps when no name fits.
     by_name = [(max(likeness(said, short[p.folder]), likeness(said, p.name)), p) for p in known]
-    by_both = [(max(likeness(said, p.person) - 1, likeness(said, f"{short[p.folder]} {p.person}")), p) for p in known]
+    by_both = [(max(likeness(said, p.person) - 1, likeness(said, p.full) - 1, likeness(said, f"{short[p.folder]} {p.person}")), p) for p in known]
     scored = by_name if max((score for score, _ in by_name), default=0) >= 78 else by_both
     best = max((score for score, _ in scored), default=0)
     found = [profile for score, profile in scored if score >= 78 and score >= best - 3]

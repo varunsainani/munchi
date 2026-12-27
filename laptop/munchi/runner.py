@@ -144,6 +144,11 @@ class Context:
     def windows_now(self) -> str:
         return self._runner.windows_now()
 
+    @property
+    def said(self) -> str:
+        """The words of this command as they were heard."""
+        return self._job.words
+
     def open_windows(self) -> set[int]:
         return {w.id for w in self.desktop.windows()} if self.desktop else set()
 

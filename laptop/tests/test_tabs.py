@@ -478,3 +478,33 @@ async def test_reopens_a_tab_that_was_closed(desk):
     await desk.do("search milk", SEARCH("milk"))
     await desk.do("open the github page again", ("open_again", {"what": "the github page"}))
     assert tabs_open(desk) == ["Milk Google.Com", "Github.Com"]
+
+
+def an_app(name):
+    return type("App", (), {"get_name": lambda self: name, "get_id": lambda self: f"{name.lower()}.desktop"})()
+
+
+@pytest.mark.parametrize("words,called,opens", [
+    ("Open the Slack window", "Select", "Slack is open"), ("Open Slack", "Slack", "Slack is open"), ("open the select window", "Select", None),
+])
+async def test_the_spoken_name_counts_when_the_action_got_it_wrong(desk, monkeypatch, words, called, opens):
+    from munchi.actions import apps
+
+    monkeypatch.setattr(apps, "installed", lambda: [an_app("Slack"), an_app("Calculator")])
+
+    async def up(ctx, app):
+        return desk.desktop.add(app.get_name(), app.get_name().lower()).id
+
+    monkeypatch.setattr(apps, "bring_up", up)
+    await desk.do(words, ("open_app", {"name": called}))
+    assert last(desk, "result")["ok"] is bool(opens) and (not opens or last(desk, "result")["text"] == opens)
+
+
+@pytest.mark.parametrize("called", ["Cipher", "Safer"])
+async def test_a_window_with_a_persons_name_is_their_chrome_profile(desk, monkeypatch, called):
+    from munchi.actions import apps
+
+    monkeypatch.setattr(apps, "installed", lambda: [an_app("Slack")])
+    monkeypatch.setattr(web, "profiles", lambda: [WORK, Profile("P9", "Office", "Omar", "Office", "Omar Siddiqui")])
+    await desk.do("open the Siddiqui window", ("open_app", {"name": called}))
+    assert last(desk, "result")["text"] == "Your Office profile is open"

@@ -62,6 +62,15 @@ def address_for(site: str) -> str | None:
     return f"https://{found[1]}{found[2] or ''}" if found else None
 
 
+def profile_in(words: str) -> str:
+    """The name of a Chrome profile in what was said, if there is one: 'open the cipher window'."""
+    said = set(re.findall(r"[a-z0-9]{4,}", words.lower())) - {"open", "window", "chrome", "profile", "google", "search", "work"}
+    for profile in profiles():
+        if said & set(re.findall(r"[a-z0-9]{4,}", f"{profile.name} {profile.person} {profile.full}".lower())):
+            return next(iter(said & set(re.findall(r"[a-z0-9]{4,}", f"{profile.name} {profile.person} {profile.full}".lower()))))
+    return ""
+
+
 async def pick_profile(ctx, said: str) -> Profile:
     known = profiles()
     found = matching(said, known)

@@ -46,9 +46,22 @@ def app_scores(said: str) -> list[tuple[float, Gio.DesktopAppInfo]]:
     return sorted(scored, key=lambda row: -row[0])
 
 
+def app_names() -> list[str]:
+    return list(dict.fromkeys(app.get_name() for app in installed()))
+
+
+def named_in(words: str) -> Gio.DesktopAppInfo | None:
+    """The app whose whole name was spoken, if there is exactly one."""
+    words = f" {re.sub(r'[^a-z0-9 ]', ' ', words.lower())} "
+    found = {app.get_name(): app for app in installed() if len(app.get_name()) > 3 and f" {app.get_name().lower()} " in words}
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
 async def find_app(ctx, said: str) -> Gio.DesktopAppInfo:
     ranked = app_scores(said)
     best = [row for row in ranked if row[0] >= 78]
+    if not best and (meant := named_in(ctx.said)):  # the action got the name wrong, but the words had it right
+        return meant
     if not best:
         raise Failed(f"I can't find an app called {said}.")
     top = [row for row in best if row[0] >= best[0][0] - 3]
@@ -90,6 +103,11 @@ async def bring_up(ctx, app: Gio.DesktopAppInfo) -> int:
 
 @action("Open an app on the laptop, such as Files, Calculator or VS Code. Not for websites.", name=text("the app name"))
 async def open_app(ctx, name: str) -> str:
+    if not any(score >= 78 for score, _ in app_scores(name)[:1]) and not named_in(ctx.said):
+        from .web import open_chrome_profile, profile_in  # "the cipher window" is a Chrome profile, not an app
+
+        if profile := profile_in(name) or profile_in(ctx.said):
+            return await open_chrome_profile(ctx, profile)
     app = await find_app(ctx, name)
     async with ctx.step(f"Open {app.get_name()}"):
         if app.get_id() in CHROME:  # never the user's own window, that one is theirs

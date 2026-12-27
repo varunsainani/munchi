@@ -194,3 +194,8 @@ async def test_no_answer_does_not_block_forever(live, monkeypatch):
         live.begin()
         live.end()
     await until(lambda: [next(iter(m)) for m in live.service.of("realtimeInput")].count("activityEnd") == 2)
+
+
+async def test_the_service_is_told_the_names_said_here(live):
+    await until(lambda: live.ready)
+    assert live.service.of("setup")[0]["inputAudioTranscription"] == {"customVocabulary": ["Zohaib"]}

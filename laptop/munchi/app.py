@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import numpy as np
 
 from . import __version__
+from .actions.apps import app_names
 from .actions.core import Failed, check_args
 from .actions.pages import keep_addresses_ready
 from .actions.system import SINK, players, volume_now
@@ -33,6 +34,7 @@ from .store import Store
 log = logging.getLogger("munchi")
 
 LONGEST_COMMAND = 30
+OFTEN_SAID = ("Munchi", "Slack", "Telegram", "Gmail", "WhatsApp", "YouTube", "Chrome", "tab", "Wikipedia", "Daraz", "GitHub", "Claude Code", "Karachi", "Lahore", "Islamabad", "Coke Studio")
 QUIET_SECONDS = 3.0
 MOUSE_NUDGE = 80
 HUSHED = 8
@@ -63,12 +65,13 @@ class Munchi:
 
     async def run(self) -> None:
         names = [n for c in self.settings.contacts for n in (c.name, *c.also)]
-        names += [n for p in profiles() for n in (re.sub(r"\.\w+$", "", p.name), p.person) if n]
+        names += [n for p in profiles() for n in (re.sub(r"\.\w+$", "", p.name), p.person, p.full) if n]
+        spoken = [*names, *OFTEN_SAID, *await asyncio.to_thread(app_names)]
         self.emit({"t": "state", "s": "starting"})
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
-        self.live = LiveEar(self.settings, [*names, *ALWAYS_LISTEN_FOR], self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.situation("it"))
+        self.live = LiveEar(self.settings, spoken, self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.situation("it"))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
