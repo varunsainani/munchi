@@ -115,10 +115,20 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         }
         voice?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { mic.deaf = true }
-            override fun onDone(id: String?) { mic.deaf = false }
-            override fun onStop(id: String?, interrupted: Boolean) { mic.deaf = false }
-            @Deprecated("Deprecated in Java") override fun onError(id: String?) { mic.deaf = false }
+            // The last words still hang in the room for a moment. Munchi must not hear its own "send this" as an answer.
+            override fun onDone(id: String?) = hearAgain()
+            override fun onStop(id: String?, interrupted: Boolean) = hearAgain()
+            @Deprecated("Deprecated in Java") override fun onError(id: String?) = hearAgain()
         })
+    }
+
+    private var quietUntil: Job? = null
+
+    private fun hearAgain() {
+        viewModelScope.launch {
+            quietUntil?.cancel()
+            quietUntil = launch { delay(450); if (voice?.isSpeaking != true) mic.deaf = false }
+        }
     }
 
     // Pairing

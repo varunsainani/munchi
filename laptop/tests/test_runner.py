@@ -61,7 +61,7 @@ def munchi(monkeypatch):
     for key in ("GEMINI_API_KEY", "GROQ_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     events = []
-    settings = Settings({"WHATSAPP_TOKEN": "t", "WHATSAPP_PHONE_ID": "1", "OWNER_NAME": "Varun"}, PEOPLE)
+    settings = Settings({"WHATSAPP_TOKEN": "t", "WHATSAPP_PHONE_ID": "1", "OWNER_NAME": "Varun", "CONFIRM_SENDING": "no", "SEND_DELAY": "4"}, PEOPLE)
     made = Runner(settings, Store(":memory:"), None, None, events.append)
     made.events = events
     return made

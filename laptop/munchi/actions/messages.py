@@ -38,6 +38,13 @@ async def find_contact(ctx, said: str, need: str) -> Contact:
     return ranked[picked][1]
 
 
+async def _agreed(ctx, app: str, name: str, message: str) -> None:
+    from .chat import agreed
+
+    if ctx.settings.get("CONFIRM_SENDING", "yes").lower() != "no":
+        await agreed(ctx, app, name, message)
+
+
 WHATSAPP_ERRORS = {
     131047: "{name} has to message the Munchi number first. Then I can reply for 24 hours.",
     131030: "Add {name}'s number to the allowed list in your Meta account first.",
@@ -58,6 +65,7 @@ async def send_whatsapp(ctx, to: str, message: str) -> str:
     owner = ctx.settings.get("OWNER_NAME")
     body = f"{owner}: {message}" if owner else message
     ctx.card("whatsapp", person.name, message, "sending")
+    await _agreed(ctx, "whatsapp", person.name, message)
     async with ctx.step(f"Send it to {person.name}"):
         reply = await ctx.send_once(lambda: _post_whatsapp(ctx, person.whatsapp, body))
         if reply.status_code != 200:
@@ -110,6 +118,7 @@ async def send_email(ctx, to: str, message: str = "", subject: str = "", profile
     mail["Subject"] = _one_line(subject or message[:60])
     mail.set_content(message)
     ctx.card("email", person.name, message, "sending", mail["Subject"])
+    await _agreed(ctx, "email", person.name, message)
     async with ctx.step(f"Send it to {person.name}"):
         try:
             await ctx.send_once(lambda: asyncio.to_thread(_post_email, ctx, mail))

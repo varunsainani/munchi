@@ -1,7 +1,7 @@
 """Messages in the user's own Slack and Gmail, written the way a person would write them.
 
 Names are easily misheard, so nothing is written before the right chat is open, the text
-is read back from the message box, and there is a moment to say "stop" before it goes.
+is read back from the message box, and the user says yes before it goes.
 A message is sent once or not at all.
 """
 
@@ -20,6 +20,7 @@ from .pages import close_page
 from .web import pick_profile, remember, show_page, usual
 
 SLACK_TITLE = re.compile(r"^(?:[*!•]\s*|\(\d+\)\s*)*(?P<name>.+?) \((?P<kind>[^()]+)\) - (?P<place>.+?)(?: - \d+ new items?)? - Slack$")
+APPS = {"slack": "Slack", "email": "email", "whatsapp": "WhatsApp", "telegram": "Telegram"}
 ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -54,6 +55,15 @@ def _alike(one: str, other: str) -> bool:
     return plain(one) == plain(other) or likeness(one, other) >= 95
 
 
+async def agreed(ctx, app: str, name: str, message: str) -> None:
+    """Reads the message to the user and waits for a spoken yes. Anything else, silence too, means it is not sent."""
+    if ctx.settings.get("CONFIRM_SENDING", "yes").lower() == "no":
+        return await last_moment(ctx, name)
+    short = message if len(message) <= 260 else message[:240].rsplit(" ", 1)[0] + " ... and so on"
+    if await ctx.ask(f"To {name}, by {APPS[app]}: “{short}” Shall I send this?", ["Yes, send it", "No, don't send it"]):
+        raise Failed("Okay, I didn't send it.")
+
+
 async def last_moment(ctx, name: str) -> None:
     """The user can still say stop. Then this is cancelled. While somebody speaks, the count stands still."""
     seconds = min(max(int(float(ctx.settings.get("SEND_DELAY", "4") or 4)), 0), 15)
@@ -81,9 +91,13 @@ async def _write_and_send(ctx, wid: int, app: str, name: str, message: str) -> N
                 raise Failed("The message didn't land in the box as it should, so I didn't send it.")
             ctx.desktop.keys("End")
         ctx.card(app, name, message, "sending")
-        await last_moment(ctx, name)
+        await agreed(ctx, app, name, message)
         async with ctx.step(f"Send it to {name}"):
-            await _in_front(ctx, wid)
+            ctx.desktop.activate(wid)  # something else may have been opened while the question stood
+            await ctx.sleep(0.3)
+            if not _alike(await _box(ctx, wid), message):
+                raise Failed("The message in the box has changed, so I didn't send it.")
+            ctx.desktop.keys("End")
             sent = True  # from here on it must never be sent again
             ctx.desktop.keys("Return")
             await ctx.sleep(0.7)
@@ -202,7 +216,7 @@ async def gmail(ctx, to: str, message: str, subject: str, profile: str = "") -> 
             raise Failed(f"Gmail didn't take the address {address}, so I sent nothing." if send else "Gmail didn't get ready, so I sent nothing.")
     ctx.card("email", name, message, "sending", subject)
     try:
-        await last_moment(ctx, name)
+        await agreed(ctx, "email", name, f"{subject}. {message}")
         async with ctx.step(f"Send it to {name}"):
             if not await asyncio.to_thread(screen.press, send):
                 raise Failed("I couldn't press Send, so nothing was sent.")

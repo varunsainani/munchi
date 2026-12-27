@@ -191,6 +191,8 @@ class Munchi:
         """The voice service took these words for chatting. For "stop" that would be a mistake."""
         if keep_back(words):
             self._keep_back()
+        elif self.runner.asking:
+            self.runner.choose(words)
 
     def _hear_on(self, pcm: bytes) -> None:
         self._turns.take(pcm)
@@ -256,6 +258,8 @@ class Munchi:
             return
         if self.runner.asking and (self.runner.choose(words) or any(name == "choose" and self.runner.choose(str(args.get("option", ""))) for _, name, args in calls)):
             return
+        if self.runner.asking and any(name in ("send_chat", "send_email", "send_whatsapp") for _, name, _ in calls):
+            await self.runner.drop_question()  # "no, tell him six o'clock" replaces the message that was read out
         if only_a_scrap(words):
             log.info("only a scrap, so nothing is done")
             for number, name, _ in calls:

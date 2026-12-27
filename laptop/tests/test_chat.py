@@ -229,3 +229,69 @@ async def test_nothing_is_sent_while_somebody_is_speaking(slack):
     slack.somebody_speaks = False
     await job
     assert len(slack.desk.sent) == 1
+
+
+# The question before sending
+
+
+@pytest.fixture
+def asks(slack):
+    slack.settings.values["CONFIRM_SENDING"] = "yes"
+    return slack
+
+
+@pytest.mark.parametrize("answer", ["yes", "Yes, send it.", "send it", "okay send", "Okay.", "send", "haan bhej do", "go ahead", "yeah that's right", "the first one"])
+async def test_a_spoken_yes_sends_it(asks, answer):
+    job = asks.do("tell Nadia I am late", to("Nadia"))
+    await until(lambda: asks.asking)
+    question = last(asks, "ask")["q"]
+    assert "Nadia Khan" in question and "I am late" in question and question.endswith("Shall I send this?") and not asks.desk.sent
+    asks.begin(answer)
+    await job
+    assert asks.desk.sent == [("Nadia Khan", "I am late")]
+
+
+@pytest.mark.parametrize("answer", ["no", "No, don't send it", "stop", "cancel", "the second one"])
+async def test_anything_like_no_does_not(asks, answer):
+    job = asks.do("tell Nadia I am late", to("Nadia"))
+    await until(lambda: asks.asking)
+    asks.begin(answer)
+    await job
+    assert not asks.desk.sent and asks.desk.box == ""
+
+
+@pytest.mark.parametrize("echo", ["Shall I send this?", "send this", "I send this", "to Nadia Khan by Slack"])
+async def test_the_phone_cannot_answer_its_own_question(asks, echo):
+    job = asks.do("tell Nadia I am late", to("Nadia"))
+    await until(lambda: asks.asking)
+    assert not asks.choose(echo) and asks.asking and not asks.desk.sent
+    asks.begin("no")
+    await job
+
+
+async def test_silence_is_not_a_yes(asks, monkeypatch):
+    monkeypatch.setattr("munchi.runner.ASK_SECONDS", 0.2)
+    await asks.do("tell Nadia I am late", to("Nadia"))
+    assert not asks.desk.sent and asks.desk.box == "" and "didn't get an answer" in last(asks, "result")["text"]
+
+
+async def test_changing_the_words_replaces_the_message(asks):
+    first = asks.do("tell Nadia I am late", to("Nadia"))
+    await until(lambda: asks.asking)
+    await asks.drop_question()
+    assert first.done() and asks.desk.box == ""
+    second = asks.do("no, tell her I come at six", to("Nadia", "I come at six"))
+    await until(lambda: asks.asking)
+    asks.begin("yes")
+    await second
+    assert asks.desk.sent == [("Nadia Khan", "I come at six")]
+
+
+async def test_email_asks_too(mail):
+    mail.settings.values["CONFIRM_SENDING"] = "yes"
+    job = mail.do("email Sara that the report is ready", ("send_email", {"to": "Sara", "message": "The report is ready.", "subject": "Report"}))
+    await until(lambda: mail.asking)
+    assert not mail.pressed and "by email" in last(mail, "ask")["q"]
+    mail.begin("yes")
+    await job
+    assert len(mail.pressed) == 1

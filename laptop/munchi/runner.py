@@ -282,6 +282,14 @@ class Runner:
         self.jobs[job.id] = job
         return job
 
+    async def drop_question(self) -> None:
+        """The user wants it differently, so what was asked about ends first."""
+        if self._question:
+            job = self._question[4]
+            job.why_stopped = "Okay, I'll change it"
+            job.task.cancel()
+            await asyncio.wait([job.task], timeout=5)
+
     def choose(self, said: str) -> bool:
         """An answer to the open question, by voice."""
         if not self._question:
@@ -553,10 +561,18 @@ ORDINALS = {"first": 0, "1st": 0, "one": 0, "second": 1, "2nd": 1, "two": 1, "th
             "fourth": 3, "4th": 3, "four": 3, "fifth": 4, "5th": 4, "five": 4}
 
 
+# "Send this" is missing on purpose: the phone's own question ends that way, and it must not answer itself.
+AGREES = re.compile(
+    r"(?:(?:yes|yeah|yep|yup|yah|haan|han|ji|jee|okay|ok|sure|right|correct|perfect|good|alright)[\s,.!]*)+(?:please|send it|send|go ahead|do it|bhej do|bhejo|that's (?:right|good|fine|correct))?|"
+    r"(?:please )?(?:send it|send|go ahead|do it|confirm(?:ed)?|bhej do|bhejo)(?: (?:now|please))?", re.I)
+
+
 def which_option(words: str, options: list[str]) -> int | None:
     from .words import likeness
 
     said = tidy(words).lower()
+    if AGREES.fullmatch(said) or AGREES.fullmatch(re.sub(r"[\s.,!?]+$", "", words.strip())):
+        return next((i for i, o in enumerate(options) if o.lower().startswith("yes")), None)
     if said.startswith(("yes", "yeah", "haan")) and options and options[-1].lower().startswith("yes"):
         return len(options) - 1
     if said in ("no", "nope", "none", "none of them", "none of these", "nahi"):
