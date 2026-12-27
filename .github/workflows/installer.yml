@@ -40,6 +40,21 @@ jobs:
         run: |
           Start-Process -Wait dist\Munchi-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
           python -u tests\windows_packed.py "$env:LOCALAPPDATA\Programs\Munchi\Munchi.exe" "$env:GITHUB_WORKSPACE\pictures"
+      - name: No copies of system files, and a second installation over a running Munchi
+        run: |
+          $home_ = "$env:LOCALAPPDATA\Programs\Munchi"
+          $extra = Get-ChildItem $home_ -Recurse -Include "ucrtbase*.dll","api-ms-win-*.dll"
+          if ($extra) { $extra.FullName; exit 1 }
+          Start-Process "$home_\Munchi.exe"; Start-Sleep 8
+          if (-not (Get-Process Munchi -ErrorAction SilentlyContinue)) { "Munchi did not start"; exit 1 }
+          $again = Start-Process -Wait -PassThru dist\Munchi-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
+          "second installation: exit code $($again.ExitCode)"
+          if ($again.ExitCode -ne 0) { exit 1 }
+          Start-Process "$home_\Munchi.exe"; Start-Sleep 8
+          if (-not (Get-Process Munchi -ErrorAction SilentlyContinue)) { "Munchi did not start again"; exit 1 }
+          taskkill /im Munchi.exe /f | Out-Null
+          "starts again after it"
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
