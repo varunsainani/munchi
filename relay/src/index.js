@@ -1,6 +1,7 @@
 // Munchi relay. Passes sealed frames between one phone and one laptop.
 // It cannot read them: the pairing key never leaves the two devices.
 import { DurableObject } from "cloudflare:workers";
+import { google } from "./google.js";
 
 const ROLES = { phone: "laptop", laptop: "phone" };
 const MAX_FRAME = 256 * 1024;
@@ -63,6 +64,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/") return new Response("Munchi relay is running.\n");
+    if (url.pathname.startsWith("/ai/")) return google(request, env, url.pathname);
 
     const room = url.pathname.match(/^\/r\/([0-9a-f]{32})$/)?.[1];
     if (!room || !(url.searchParams.get("role") in ROLES)) return new Response("Not found\n", { status: 404 });
