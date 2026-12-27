@@ -10,12 +10,11 @@ import sys
 import threading
 import webbrowser
 import winreg
-from pathlib import Path
 
 import qrcode
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
 
 from .. import config
 from ..profiles import profiles
@@ -158,7 +157,7 @@ class Home(QWidget):
         get.clicked.connect(lambda: webbrowser.open(KEY_PAGE))
         side.addWidget(get, 0, Qt.AlignLeft)
         side.addSpacing(6)
-        side.addWidget(self._label("Chrome profile Munchi works in", "head"))
+        side.addWidget(self._label("Chrome profile to use", "head"))
         self.profile = QComboBox()
         known = [p.label for p in profiles()]
         self.profile.addItems(known or ["Install Google Chrome first"])

@@ -10,7 +10,6 @@ It reads one JSON request per line and answers with one line.
 from __future__ import annotations
 
 import re
-import sys
 import threading
 import time
 from collections import deque
