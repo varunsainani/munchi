@@ -21,7 +21,7 @@ def test_saving_a_key_keeps_everything_else_private_and_unchanged(home):
     config.save_value("GEMINI_API_KEY", "se=cond#1")
     settings = config.load()
     assert settings.get("GEMINI_API_KEY") == "se=cond#1" and settings.get("RELAY_URL") == "wss://example.workers.dev"
-    assert settings.get("GEMINI_MODEL") == "gemini-3.8-flash"
+    assert settings.get("GEMINI_MODELS").startswith("gemini-3.5-flash-lite")
     text = config.settings_path().read_text()
     assert text.count("GEMINI_API_KEY=") == 1 and text.startswith("# Munchi settings")
     assert stat.S_IMODE(os.stat(config.settings_path()).st_mode) == 0o600

@@ -6,12 +6,15 @@ everything it picks is checked again before it happens.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
 import logging
+import time
 import wave
 from datetime import datetime
+from functools import partial
 
 import httpx
 import numpy as np
@@ -23,17 +26,24 @@ log = logging.getLogger("munchi.brain")
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
+MODELS = "gemini-3.5-flash-lite,gemini-helium,gemini-3.8-flash"
 
 RULES = """You are the brain of Munchi, a voice assistant that operates the user's Ubuntu laptop.
 Turn the user's spoken request into calls to the given functions, in the order they should happen.
 
 - Speech recognition makes mistakes, especially with names. Use the contact list and common sense to work out what was meant.
+- "Udhaar" means credit and is often misheard, for example as "a tofer", "a tarford" or "the door". A person, an amount and a word like that mean the ledger.
 - Do exactly what was asked and nothing more. Never add a message, a recipient or an amount the user did not say.
+- If no function does what was asked, call `cannot`. Do not offer something similar instead: searching for pizza is not ordering pizza.
+- If a message needs something you do not know, such as a password, a number, an address or a file, call `cannot` and say what is missing.
 - Keep the user's own words for WhatsApp messages. Only fix obvious recognition mistakes.
-- For emails and documents, write clear, polite, complete text in the user's voice. Never leave placeholders in square brackets.
+- For emails and documents, write clear, polite, complete text in the user's voice, using only facts the user gave. Never invent reasons, doctors, dates, places or promises, and never leave placeholders in square brackets.
 - If the user asks a question you can answer in one or two sentences, call `answer`.
-- If no function fits, call `cannot`. Never pretend that something was done.
 - Reply only with function calls."""
+
+# If a brain is busy or slow, the next one starts as well and the first good answer wins.
+SPARE_AFTER = 3.5
+PATIENCE = 24
 
 
 class BrainDown(Exception):
@@ -58,17 +68,35 @@ class Brain:
     async def think(self, words: str, audio: np.ndarray | None = None) -> list[tuple[str, dict]]:
         if not self.ready:
             raise Failed("I only know my instant commands so far. Add a Gemini key and I'll understand much more.")
-        for name, ask in (("Gemini", self._gemini), ("Groq", self._groq)):
-            if not self.settings.has(f"{name.upper()}_API_KEY"):
-                continue
-            try:
-                calls = await ask(words, audio)
-                if calls:
-                    return calls[:8]
-                log.warning("%s gave no usable answer", name)
-            except BrainDown as error:
-                log.warning("%s: %s", name, error)
-        raise Failed("My brain isn't answering. Check the internet, or use a simpler command.")
+        waiting = self._brains()
+        running: dict[asyncio.Task, str] = {}
+        until = time.monotonic() + PATIENCE
+        try:
+            while (left := until - time.monotonic()) > 0 and (waiting or running):
+                if waiting:
+                    name, ask = waiting.pop(0)
+                    running[asyncio.create_task(ask(words, audio))] = name
+                done, _ = await asyncio.wait(
+                    running, timeout=min(left, SPARE_AFTER) if waiting else left, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    name = running.pop(task)
+                    if task.exception() is None and task.result():
+                        log.info("%s answered", name)
+                        return task.result()[:8]
+                    if task.exception() and not isinstance(task.exception(), BrainDown):
+                        raise task.exception()
+                    log.warning("%s: %s", name, task.exception() or "no usable answer")
+        finally:
+            for task in running:
+                task.cancel()
+        raise Failed("My brain isn't answering right now. Say “try again”, or use a simpler command.")
+
+    def _brains(self) -> list:
+        """In the order they are tried. The quickest goes first, and gets a second chance."""
+        gemini = [m.strip() for m in self.settings.get("GEMINI_MODELS", MODELS).split(",") if m.strip()]
+        found = [(model, partial(self._gemini, model)) for model in gemini] if self.settings.has("GEMINI_API_KEY") else []
+        spare = [("Groq", self._groq)] if self.settings.has("GROQ_API_KEY") else []
+        return [*found[:1], *spare, *found[:1], *found[1:]]
 
     async def _post(self, url: str, headers: dict, body: dict) -> dict:
         try:
@@ -82,7 +110,7 @@ class Brain:
         except ValueError as error:
             raise BrainDown("sent something unreadable") from error
 
-    async def _gemini(self, words: str, audio: np.ndarray | None) -> list[tuple[str, dict]]:
+    async def _gemini(self, model: str, words: str, audio: np.ndarray | None) -> list[tuple[str, dict]]:
         heard = [{"type": "text", "text": f"{self._situation()}\n\nThe laptop heard: {words}"}]
         if audio is not None and len(audio) and self.settings.get("SEND_VOICE_TO_BRAIN").lower() == "yes":
             # Off unless the user allows it. The recording settles names and words that the laptop misheard.
@@ -90,10 +118,10 @@ class Brain:
         data = await self._post(
             self.gemini_url,
             {"x-goog-api-key": self.settings.get("GEMINI_API_KEY")},
-            {"model": self.settings.get("GEMINI_MODEL", "gemini-3.8-flash"), "store": False, "system_instruction": RULES,
+            {"model": model, "store": False, "system_instruction": RULES,
              "input": heard, "tools": tools(), "generation_config": {"tool_choice": "any", "thinking_level": "low"}})
         return [
-            (step["name"], step.get("arguments") or {})
+            (step["name"], _clean(step.get("arguments") or {}))
             for step in data.get("steps", []) if step.get("type") == "function_call" and step.get("name")
         ]
 
@@ -106,10 +134,15 @@ class Brain:
         calls = []
         try:
             for call in data["choices"][0]["message"].get("tool_calls") or []:
-                calls.append((call["function"]["name"], json.loads(call["function"]["arguments"] or "{}")))
+                calls.append((call["function"]["name"], _clean(json.loads(call["function"]["arguments"] or "{}"))))
         except (KeyError, IndexError, ValueError) as error:
             raise BrainDown("sent something unreadable") from error
         return calls
+
+
+def _clean(args: dict) -> dict:
+    """Some models write a new line as the two characters \\ and n."""
+    return {k: v.replace("\\r", "").replace("\\n", "\n") if isinstance(v, str) else v for k, v in args.items()}
 
 
 def _wav(audio: np.ndarray) -> bytes:

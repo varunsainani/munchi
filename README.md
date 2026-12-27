@@ -31,7 +31,7 @@ These run at once, without an internet brain. With a free Gemini key, Munchi als
 - **Wait, ask, or stop.** Two people called Rafay means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
 - **You can always stop it.** Tap the button, say "stop", or move the mouse.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
-- **Private.** Speech is recognised on the laptop. With a Gemini key, the text of harder commands is sent to Google.
+- **Private.** Speech is recognised on the laptop. With a Gemini or Groq key, the text of harder commands and the names of your contacts are sent there, but never their numbers or addresses.
 
 ## Set it up
 
@@ -52,12 +52,12 @@ munchi pair       # or show a QR code to scan
 
 ### Optional parts
 
-Everything goes in `~/.config/munchi/munchi.env`, which stays on your laptop.
+Everything goes in `~/.config/munchi/munchi.env`, which stays on your laptop. Add keys with `munchi key gemini`, `groq`, `whatsapp` or `email`. They stay hidden while you paste, and Gemini and Groq keys are tested before they are saved.
 
 | Part | What it needs |
 |---|---|
 | Any network | A free Cloudflare account. Run `cd relay && npm install && npx wrangler login && npm run deploy`, then set `RELAY_URL=wss://...` |
-| Harder commands | `GEMINI_API_KEY`, and `GROQ_API_KEY` as a backup |
+| Harder commands | A free Gemini key, and a free Groq key as a backup. Several models are tried in turn, because free ones are sometimes busy |
 | WhatsApp | A Meta developer app with its test number: `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. The person must message that number first, then Munchi can write to them for 24 hours |
 | Email | `GMAIL_ADDRESS` and a 16 letter app password in `GMAIL_APP_PASSWORD` |
 | People | `munchi contact "Rafay Khan" --whatsapp 923001234567 --email rafay@example.com` |

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import httpx
 import pytest
 
+from munchi import brain as brain_module
 from munchi import runner as runner_module
 from munchi.actions import REGISTRY, tools
 from munchi.actions.core import Failed, check_args
@@ -227,6 +228,30 @@ async def test_brain_falls_back_and_reports(munchi, monkeypatch):
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     await munchi.begin("what is the capital of France")
     assert last(munchi, "result")["text"] == "Paris" and len(seen) == 2
+
+
+async def test_a_slow_brain_gets_help_and_the_first_answer_wins(munchi, monkeypatch):
+    monkeypatch.setattr(brain_module, "SPARE_AFTER", 0.05)
+    asked = []
+
+    async def answer(request: httpx.Request):
+        model = json.loads(request.content)["model"]
+        asked.append(model)
+        if model == "slow":
+            await asyncio.sleep(5)
+        return httpx.Response(200, json={"steps": [{"type": "function_call", "name": "answer", "arguments": {"words": f"from {model}\\nline two"}}]})
+
+    munchi.settings.values |= {"GEMINI_API_KEY": "a", "GEMINI_MODELS": "slow,quick"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    await asyncio.wait_for(munchi.begin("what is the capital of France"), 2)
+    assert last(munchi, "result")["text"] == "from quick\nline two" and asked == ["slow", "slow", "quick"]
+
+
+async def test_every_brain_busy_is_said_plainly(munchi):
+    munchi.settings.values |= {"GEMINI_API_KEY": "a", "GEMINI_MODELS": "one,two"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
+    await munchi.begin("what is the capital of France")
+    assert "isn't answering right now" in last(munchi, "result")["text"]
 
 
 async def test_gemini_answer_is_understood(munchi):

@@ -71,7 +71,7 @@ async def set_accent(ctx, colour: str) -> str:
     return f"The accent colour is {colour} now"
 
 
-@action("Change the desktop wallpaper to another picture.", about=text("words to look for in the picture name", optional=True))
+@action("Change the wallpaper: puts a new background picture on the desktop straight away.", about=text("words to look for in the picture name", optional=True))
 async def change_wallpaper(ctx, about: str = "") -> str:
     old = get(PAPER, "picture-uri"), get(PAPER, "picture-uri-dark")
     pictures = [p for p in PICTURES.iterdir() if p.suffix.lower() in (".jpg", ".png", ".webp")]
