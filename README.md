@@ -58,11 +58,15 @@ Not there yet on Windows: the accent colour, the night light and `munchi mic`.
 Friends don't need a Google key. They get a code, and their Munchi reaches Google through the relay, which adds a key that only the server knows (the secret `FRIENDS_GEMINI_KEY`). The key is in no app and in no answer. What goes to Google passes through the server and is not stored there.
 
 ```bash
+munchi invite asked              # who asked for a code on the website, and how to reach them
 munchi invite "Zohaib"           # make a code, shown once
+munchi invite done "Zohaib"      # forget what they asked
 munchi invite list               # who has one
 munchi invite remove "Zohaib"    # take it back
 munchi key code                  # on Ubuntu: use a code instead of a key
 ```
+
+Requests from the website wait on the server for at most 90 days. Only the secret `OWNER_KEY` opens the list; the same value stands in `munchi.env` on the owner's computer, which also shows a notice when somebody asks.
 
 Only a fingerprint of each code is kept. `cd relay && npm test` runs the server against a pretend Google.
 

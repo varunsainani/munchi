@@ -23,6 +23,7 @@ from .browser import Browser
 from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop
 from .hear import ALWAYS_LISTEN_FOR, Ear, fetch_model, to_float
+from .invites import watch as watch_requests
 from .link import Link
 from .live import ANSWER_SECONDS, LiveEar, Turns
 from .online_ears import OnlineEars
@@ -76,6 +77,7 @@ class Munchi:
         await self._welcome()
         if not self.ear.can_read:
             self._background(self._bring_model())
+        self._background(watch_requests(self.settings))
         log.info("ready")
         try:
             await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse(), keep_addresses_ready(OFTEN_NEEDED))
