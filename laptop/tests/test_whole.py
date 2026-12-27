@@ -2,12 +2,14 @@
 
 import importlib
 import pkgutil
+import sys
 
 import pytest
 
 import munchi
 
-PARTS = [m.name for m in pkgutil.walk_packages(munchi.__path__, "munchi.")]
+OTHER = "munchi.ubuntu" if sys.platform == "win32" else "munchi.windows"
+PARTS = [m.name for m in pkgutil.walk_packages(munchi.__path__, "munchi.") if not m.name.startswith(OTHER)]
 
 
 @pytest.mark.parametrize("part", PARTS)

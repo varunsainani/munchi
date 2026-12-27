@@ -9,7 +9,6 @@ It reads one JSON request per line and answers with one line.
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import threading
@@ -249,33 +248,3 @@ def focus(item: Item) -> bool:
             return bool(part and Atspi.Component.grab_focus(part))
         except (GLib.Error, AttributeError):
             return False
-
-
-def serve() -> None:
-    kept: dict[int, list[Item]] = {}
-    turn = 0
-    for line in sys.stdin:
-        try:
-            ask = json.loads(line)
-            if ask["do"] == "look":
-                turn += 1
-                items, words = look(ask["pid"], ask["title"], tuple(ask["screen"]), ask.get("whole", False))
-                kept[turn] = items
-                kept.pop(turn - 4, None)
-                answer = {"items": [[i.kind, i.name, i.box, i.value] for i in items], "text": words, "turn": turn}
-            elif ask["do"] == "tab_names":
-                answer = dict(zip(("names", "showing"), tab_names(ask["pid"], ask["title"])))
-            elif ask["do"] == "tab_do":
-                answer = {"ok": tab_do(ask["pid"], ask["title"], ask["index"], ask["what"])}
-            elif ask["do"] == "tabs":
-                answer = dict(zip(("tabs", "address", "buttons"), tabs(ask["pid"], ask["title"])))
-            else:
-                item = kept[ask["turn"]][ask["number"]]
-                answer = {"ok": press(item) if ask["do"] == "press" else focus(item)}
-        except Exception as error:  # noqa: BLE001  the other side decides what to do about it
-            answer = {"error": f"{type(error).__name__}: {error}"}
-        print(json.dumps(answer), flush=True)
-
-
-if __name__ == "__main__":
-    serve()

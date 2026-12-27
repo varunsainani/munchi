@@ -9,7 +9,7 @@ from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
-from .. import screen
+from .. import host, screen
 from ..config import save_value
 from ..desktop import Window, launch
 from ..profiles import Profile, closest, matching, may_work_in, profiles
@@ -453,7 +453,7 @@ async def really_playing(ctx, title: str, pid: int) -> None:
     """Asks Ubuntu's media controls, so 'playing' means that sound and picture are moving."""
     start, steady, advert = re.sub(r"\W+", "", title).lower()[:18], 0, 0
     for turn in range(80):
-        ours = [p for p in await asyncio.to_thread(players) if re.search(rf"instance_?{pid}\b", p.name)]  # Chrome puts its process number there
+        ours = [p for p in await asyncio.to_thread(players) if host.plays_in(p, pid)]
         right = [p for p in ours if re.sub(r"\W+", "", p.title).lower().startswith(start)]
         steady = steady + 1 if right and right[0].playing else 0
         advert = advert + 1 if not right and ours and ours[0].playing else 0

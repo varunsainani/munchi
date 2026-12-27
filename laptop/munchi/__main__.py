@@ -291,7 +291,10 @@ def no_crash_files() -> None:
     """A crash report would hold a copy of the memory, with the keys in it, and Ubuntu offers to send those away."""
     import ctypes
 
-    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    if sys.platform == "win32":
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)  # no crash window and no report
+    else:
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
 
 
 def run(settings, with_bar: bool, one: str = "") -> None:

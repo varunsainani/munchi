@@ -206,6 +206,11 @@ def tell_player(player: Player, method: str) -> None:
     run(*BUS, player.name, *PLAYER, f"org.mpris.MediaPlayer2.Player.{method}")
 
 
+def plays_in(player: Player, pid: int) -> bool:
+    """Whether this player is the browser with this process. Chrome puts its process number into the name."""
+    return bool(re.search(rf"instance_?{pid}\b", player.name))
+
+
 # Apps
 
 

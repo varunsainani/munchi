@@ -1,0 +1,40 @@
+name: Windows
+on:
+  workflow_dispatch:
+  push:
+    paths: ["laptop/munchi/windows/**", "laptop/tests/windows_live.py", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: windows
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: laptop
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: laptop/pyproject.toml
+      - run: pip install -q ".[dev]"
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider tests
+        continue-on-error: true
+      - name: A real desktop
+        run: python -u tests/windows_live.py
+        env:
+          PICTURES: ${{ github.workspace }}\pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
