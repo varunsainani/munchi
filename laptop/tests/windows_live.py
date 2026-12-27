@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import sys
 import time
 import traceback
@@ -31,7 +32,7 @@ def step(name):
             print(f"WRONG {name}: {type(error).__name__}: {error}", flush=True)
             traceback.print_exc(limit=3)
         try:
-            host.save_picture(PICTURES / f"{len(results):02} {name}.png", desk)
+            host.save_picture(PICTURES / f"{len(results):02} {re.sub(r'[^a-z0-9 ]', '', name)}.png", desk)
         except OSError as error:
             print("      no picture:", error)
     return wrap
@@ -85,6 +86,14 @@ def _():
     assert desk.hidden(pad.id)
     desk.activate(pad.id)
     wait(lambda: (a := desk.active()) and a.id == pad.id, "notepad back")
+    desk.close(pad.id)
+    time.sleep(1)
+    front = desk.active()
+    if front:  # it asks about saving
+        items, _ = screen.look(front.pid, front.title, desk.size())
+        if button := next((i for i in items if re.match(r"don.?t save", i.name, re.I)), None):
+            screen.press(button)
+    wait(lambda: pad.id not in {w.id for w in desk.windows()}, "notepad to close", 6)
     return box, [f"{i.kind} {i.name}"[:24] for i in items][:14]
 
 
@@ -180,6 +189,35 @@ def _():
     good = sum(ok for ok, _ in said)
     assert good == len(said), f"{good} of {len(said)}"
     return f"{good} of {len(said)}"
+
+
+@step("the bar")
+def _():
+    import subprocess
+
+    code = """
+import threading, time, sys
+from pathlib import Path
+from munchi.bar import Bar
+from munchi import host
+from munchi.desktop import Desktop
+def play():
+    time.sleep(1)
+    show = [({"t": "state", "s": "listening"}, {"t": "partial", "text": "Open Wikipedia and look for Lahore"}),
+            ({"t": "state", "s": "thinking", "heard": "Open Wikipedia and look for Lahore", "j": 1}, {"t": "step", "n": 1, "text": "Find Lahore on Wikipedia", "state": "run", "j": 1}),
+            ({"t": "ask", "id": 1, "q": "To Nadia Khan, by Slack: \u201cI am late\u201d Shall I send this?", "options": ["Yes, send it", "No, don't send it"], "j": 1},),
+            ({"t": "ask_done", "id": 1, "j": 1}, {"t": "result", "ok": True, "text": "Here is Lahore on Wikipedia", "secs": 1.8, "j": 1})]
+    for n, events in enumerate(show):
+        for event in events: bar.post(event)
+        time.sleep(1.2)
+        host.save_picture(Path(sys.argv[1]) / f"bar {n + 1}.png", Desktop())
+    bar.leave()
+bar = Bar(lambda: threading.Thread(target=play, daemon=True).start())
+sys.exit(bar.run([]))
+"""
+    done = subprocess.run([sys.executable, "-c", code, str(PICTURES)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-1500:]
+    return "shown four times"
 
 
 screen.EYES.close()

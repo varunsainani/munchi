@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import re
-import select
 import subprocess
 import sys
 import threading
@@ -40,23 +40,36 @@ class Eyes:
 
     def __init__(self):
         self._helper: subprocess.Popen | None = None
+        self._answers: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
 
     def ask(self, **request) -> dict:
         with self._lock:
             if self._helper is None or self._helper.poll() is not None:
-                self._helper = subprocess.Popen(
-                    [sys.executable, "-m", "munchi.eyes"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                self._start()
             try:
                 self._helper.stdin.write(json.dumps(request) + "\n")
                 self._helper.stdin.flush()
-                if select.select([self._helper.stdout], [], [], PATIENCE)[0] and (line := self._helper.stdout.readline()):
-                    return json.loads(line)
-            except (OSError, ValueError):
+                return json.loads(self._answers.get(timeout=PATIENCE))
+            except (OSError, ValueError, queue.Empty):
                 pass
             log.warning("the screen helper stopped answering, starting it again")
             self.close()
             return {"error": "no answer"}
+
+    def _start(self) -> None:
+        # A packed Munchi has no "python" beside it, so it starts itself with another job.
+        command = [sys.executable, "--eyes"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "munchi.eyes"]
+        quietly = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        self._helper = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **quietly)
+        self._answers = queue.Queue()
+        threading.Thread(target=self._listen, args=(self._helper.stdout, self._answers), daemon=True, name="munchi-eyes").start()
+
+    @staticmethod
+    def _listen(source, answers: queue.Queue) -> None:
+        for line in source:
+            answers.put(line)
+        answers.put("")  # it has ended
 
     def close(self) -> None:
         if self._helper:

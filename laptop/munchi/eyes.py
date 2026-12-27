@@ -19,6 +19,8 @@ else:
 
 
 def serve() -> None:
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
     kept: dict[int, list[Item]] = {}
     turn = 0
     for line in sys.stdin:

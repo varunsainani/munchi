@@ -319,7 +319,7 @@ def run(settings, with_bar: bool, one: str = "") -> None:
             ok = await _once(settings, show, one)
             if bar:
                 await asyncio.sleep(6)
-                bar.quit()
+                bar.leave()
             return ok
         from .app import Munchi
 
@@ -341,9 +341,7 @@ def run(settings, with_bar: bool, one: str = "") -> None:
                     result["ok"] = False
                     time.sleep(min(attempt + 1, 5))
         finally:
-            from gi.repository import GLib
-
-            GLib.idle_add(bar.quit)
+            bar.leave()
 
     bar.on_ready = lambda: threading.Thread(target=background, daemon=True).start()
     import signal

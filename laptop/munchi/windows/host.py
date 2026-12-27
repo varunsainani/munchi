@@ -93,7 +93,7 @@ def _speaker():
         if hasattr(device, "EndpointVolume"):
             return device.EndpointVolume
         return device.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
-    except (OSError, AttributeError):  # COMError is an OSError
+    except (OSError, AttributeError, comtypes.COMError):
         raise RuntimeError("I can't find a speaker on this laptop.") from None
 
 

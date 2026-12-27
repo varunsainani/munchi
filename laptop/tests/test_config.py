@@ -1,3 +1,4 @@
+import sys
 import os
 import stat
 
@@ -15,6 +16,7 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the user's own folder private by itself")
 def test_saving_a_key_keeps_everything_else_private_and_unchanged(home):
     config.save_value("RELAY_URL", "wss://example.workers.dev")
     config.save_value("GEMINI_API_KEY", "first")

@@ -11,6 +11,8 @@ dependencies = [
   "comtypes>=1.4; sys_platform == 'win32'",
   "pillow>=11; sys_platform == 'win32'",
   "psutil>=6; sys_platform == 'win32'",
+  "pycairo>=1.27; sys_platform == 'win32'",
+  "PySide6-Essentials>=6.8; sys_platform == 'win32'",
   "pycaw>=20240210; sys_platform == 'win32'",
   "winrt-runtime>=3; sys_platform == 'win32'",
   "winrt-Windows.Devices.Radios>=3; sys_platform == 'win32'",

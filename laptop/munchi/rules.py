@@ -207,7 +207,7 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
         return split
     if _reminds(said) and (more := NEXT_TASK.search(said)) and not re.search(rf"{TIME}$", said[more.end():], re.I):
         return None  # "remind me at 5 to call Ali and open the door": only the brain can tell what belongs to it
-    if whole := _sum(said) or _in_profile(said) or _site_search(said) or _one(said):
+    if whole := _sum(said) or _in_another(said) or _in_profile(said) or _site_search(said) or _one(said):
         return [whole]
     parts = [p for p in NEXT_TASK.split(said) if p.strip()]
     if len(parts) > 1:
@@ -238,6 +238,19 @@ SITE_THEN_TASK = re.compile(
     r"(?P<task>[\s,]+(?:and |then |to )*(?:search|look|find|show me|get|check|type|write)\b.+)$", re.I)
 PROFILE_THEN_TASK = re.compile(
     r"^(?:open|use|go to|switch to|in) (?:my |the )?(?P<who>[\w.' ]{2,30}?)(?: chrome)? (?:profile|account)[\s,]+(?:and |then |to )*(?P<task>.+)$", re.I)
+
+
+IN_ANOTHER = re.compile(r"^(?P<task>.+?),? (?:in|on|into) (?:another|a new|a second|a different|a separate) (?:chrome |browser )?(?P<what>tab|window)$|^(?:in|on) (?:another|a new|a second) (?P<what2>tab|window),? (?P<task2>.+)$", re.I)
+
+
+def _in_another(said: str) -> Call | None:
+    """'Open GitHub in another tab' and 'in another tab open GitHub'."""
+    if found := IN_ANOTHER.match(said):
+        task, what = found["task"] or found["task2"], found["what"] or found["what2"]
+        call = _in_profile(task) or _site_search(task) or _one(task)
+        if call and call[0] in WEB_TASKS:
+            return call[0], {**call[1], "another": "window" if what.lower() == "window" else "yes"}
+    return None
 
 
 def _in_profile(said: str) -> Call | None:

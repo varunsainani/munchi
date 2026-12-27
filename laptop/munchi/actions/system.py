@@ -59,7 +59,10 @@ async def change_wallpaper(ctx, about: str = "") -> str:
     percent=number("the level for 'set', or how much to go up or down", optional=True),
 )
 async def set_volume(ctx, change: str, percent: int | None = None) -> str:
-    level, muted = volume_now()
+    try:
+        level, muted = volume_now()
+    except RuntimeError as error:
+        raise Failed(str(error)) from None
     if change == "set" and percent is None:
         raise Failed("What volume should I set?")
     async with ctx.step("Change the volume"):
