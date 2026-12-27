@@ -17,3 +17,14 @@ def test_loads(part):
 
 def test_the_important_parts_are_covered():
     assert {"munchi.app", "munchi.__main__", "munchi.mic", "munchi.ready", "munchi.hear", "munchi.eyes"} <= set(PARTS)
+
+
+@pytest.mark.parametrize("on,via,said", [(True, "USB", "phone connected by cable"), (True, "internet", "phone connected by internet"), (False, "", "phone gone")])
+async def test_the_log_says_how_the_phone_is_connected(caplog, on, via, said):
+    from types import SimpleNamespace
+
+    from munchi.app import Munchi
+
+    caplog.set_level("INFO", "munchi")
+    await Munchi.on_status(SimpleNamespace(show=lambda event: None, listening=False), on, via)
+    assert said in caplog.text

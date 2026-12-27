@@ -92,7 +92,7 @@ class Munchi:
     # From the phone
 
     async def on_status(self, connected: bool, via: str) -> None:
-        log.info("phone %s", f"connected by {'cable' if via == 'usb' else 'internet'}" if connected else "gone")
+        log.info("phone %s", f"connected by {'cable' if via == 'USB' else 'internet'}" if connected else "gone")
         self.show({"t": "phone", "on": connected, "via": via})
         if not connected and self.listening:
             # Half a sentence is worse than none, so a cut-off command is thrown away.
