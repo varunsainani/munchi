@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Munchi: say it, and your computer does it</title>
+<meta name="description" content="Munchi turns your Android phone into a microphone for your Windows computer. Tap once, talk, and it opens, searches, plays, writes and sends.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#8C1C3B">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/rozha.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/page.js" defer></script>
+</head>
+<body>
+<header class="cloth" data-mood="idle">
+  <div class="dye" aria-hidden="true"></div>
+  <div class="hem">
+    <div class="pitch">
+      <p class="name">Munchi</p>
+      <h1>Say it.<br>Your computer does it.</h1>
+      <p class="lead">Your Android phone becomes the microphone for your Windows computer. Tap once and talk. Munchi opens, searches, plays, writes and sends.</p>
+      <div class="get">
+        <a class="button" data-for="computer" href="/download/Munchi-Setup.exe" download>Download for Windows</a>
+        <a class="button" data-for="phone" href="/download/Munchi.apk" download>Download for Android</a>
+      </div>
+      <p class="fine">You need both, and an invite code. <a href="#set-up">See how to set it up</a></p>
+    </div>
+    <div class="stage">
+      <button class="band" type="button" aria-describedby="said">
+        <canvas width="640" height="640" aria-hidden="true"></canvas>
+        <span class="unseen">Try it: play an example</span>
+      </button>
+      <div class="said" id="said" aria-live="polite">
+        <p class="words">Tap the band to see what it does</p>
+        <p class="note">Only an example. Nothing is recorded here.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="set-up">
+    <h2>Set it up once</h2>
+    <p class="intro">Afterwards you only open the app and talk.</p>
+    <ol class="steps">
+      <li>
+        <div class="tell">
+          <h3>Install Munchi on your computer</h3>
+          <p>For Windows 10 or 11, with Google Chrome.</p>
+          <p><a class="button" href="/download/Munchi-Setup.exe" download>Download for Windows</a> <span class="size">{{SETUP_MB}} MB</span></p>
+          <p>Windows doesn't know Munchi yet and shows a blue warning. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+          <p>Munchi's window opens. Paste your invite code and choose your Chrome profile.</p>
+          <p>On the first start it also fetches its speech model, about 460 MB, so use Wi-Fi. You can go on meanwhile.</p>
+          <p class="other" data-show="phone">You're on your phone now. Open this page on your computer: <b>{{ADDRESS}}</b></p>
+        </div>
+        <figure><img src="/pictures/window.webp" width="680" height="574" alt="Munchi's window on Windows, with a field for the invite code, the Chrome profile, and the place where your code for the phone appears" loading="lazy"></figure>
+      </li>
+      <li>
+        <div class="tell">
+          <h3>Install the app on your phone</h3>
+          <p>For Android 8 or newer. There's no iPhone app yet.</p>
+          <p><a class="button" href="/download/Munchi.apk" download>Download for Android</a> <span class="size">{{APK_MB}} MB</span></p>
+          <p>Open the file. If Android asks, choose <b>Settings</b> and allow your browser to install apps. If Play Protect asks, choose <b>More details</b>, then <b>Install anyway</b>.</p>
+          <div class="hand" data-show="computer">
+            {{QR}}
+            <p>Scan this with your phone's camera to open this page there.</p>
+          </div>
+        </div>
+        <figure class="phone"><img src="/pictures/pair.webp" width="540" height="1170" alt="The Munchi app before pairing, with the button Scan the code" loading="lazy"></figure>
+      </li>
+      <li>
+        <div class="tell">
+          <h3>Scan the code, then talk</h3>
+          <p>In the app, tap <b>Scan the code</b> and point the phone at Munchi's window on the computer.</p>
+          <p>Tap the big button and speak normally. Munchi waits until you've finished, and keeps listening until you tap again.</p>
+          <p>They don't need the same Wi-Fi. Mobile data is fine too.</p>
+        </div>
+        <figure class="phone"><img src="/pictures/listening.webp" width="540" height="1170" alt="The app while it listens, showing the words Open Wikipedia and look for Lahore" loading="lazy"></figure>
+      </li>
+    </ol>
+  </section>
+
+  <section class="ledger" aria-labelledby="can-say">
+    <div class="paper">
+      <h2 id="can-say">What you can say</h2>
+      <p class="intro">Use your own words. These are only examples, and several at once are fine.</p>
+      <table>
+        <thead><tr><th scope="col">You say</th><th scope="col">Munchi</th></tr></thead>
+        <tbody>
+          <tr><td>Open Wikipedia and look for Lahore</td><td>opens the article</td></tr>
+          <tr><td>In another tab, open YouTube</td><td>opens it next to the first page</td></tr>
+          <tr><td>Click on the picture of the museum</td><td>finds it by looking at the page</td></tr>
+          <tr><td>Go back to the Wikipedia tab</td><td>switches to it</td></tr>
+          <tr><td>Open the calculator and put it on the right side</td><td>does both</td></tr>
+          <tr><td>Switch to dark mode</td><td>changes Windows</td></tr>
+          <tr><td>What is 18 percent of 4,500?</td><td>810, at once</td></tr>
+          <tr><td>Remind me in half an hour to drink water</td><td>sets the reminder</td></tr>
+          <tr><td>Write a note that the report is due on Monday</td><td>keeps it, and reads it back when you ask</td></tr>
+          <tr><td>What do you see on the screen?</td><td>tells you</td></tr>
+          <tr><td>Tell Nadia on Slack that I'm ten minutes late</td><td>reads it to you and asks before it sends</td></tr>
+          <tr><td>Close everything you opened</td><td>closes its own tabs, never yours</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="limits">
+    <div>
+      <h2>What it won't do</h2>
+      <ul>
+        <li>Send a message without your spoken yes</li>
+        <li>Delete files, buy or pay</li>
+        <li>Type passwords or sign you out</li>
+        <li>Type into a command window</li>
+        <li>Touch the windows and tabs you opened yourself, unless you ask</li>
+      </ul>
+      <p>Say <b>stop</b> at any time, or move the mouse, and it lets go.</p>
+      <p>Messages are new on Windows. Send the first one to yourself.</p>
+    </div>
+    <figure class="phone"><img src="/pictures/ask.webp" width="540" height="1170" alt="The app asking: To Nadia Khan, by Slack, I am ten minutes late. Shall I send this? With the answers Yes and No" loading="lazy"></figure>
+  </section>
+
+  <section class="way">
+    <h2>Where your words go</h2>
+    <div class="route">
+      <div><b>Your phone</b><p>Sends sound only while the band is on, sealed so that only your computer can open it.</p></div>
+      <div><b>Your computer</b><p>Works out when you've finished, and does what you asked.</p></div>
+      <div><b>Munchi's server</b><p>Passes the sound on with a hidden key. It stores nothing.</p></div>
+      <div><b>Google</b><p>Turns it into words and actions. Its free service may use what it gets to improve its products.</p></div>
+    </div>
+    <p>When you ask what's on the screen, or to click something by its looks, a picture of the screen takes the same way. Close private things first. <a href="/privacy">Read everything about privacy</a></p>
+  </section>
+
+  <section class="help">
+    <h2>If something doesn't work</h2>
+    <details><summary>I don't have an invite code</summary><p>Ask the person who told you about Munchi. You can also use your own free Google key: choose <b>Use your own free Google key</b> in Munchi's window and follow Google's page.</p></details>
+    <details><summary>Windows won't let me run it</summary><p>In the blue window, choose <b>More info</b>. Only then does the button <b>Run anyway</b> appear. If your computer belongs to a school or company, it may be blocked for good.</p></details>
+    <details><summary>Android says the app is blocked</summary><p>Allow your browser under Settings, Apps, Special access, Install unknown apps. From 2027 Google checks who made an app. If your phone refuses it for that reason, tell the person who gave you the code.</p></details>
+    <details><summary>The app says “Laptop is offline”</summary><p>Munchi has to be running on the computer. Look for the red ring next to the clock, or open Munchi from the Start menu. Both need the internet.</p></details>
+    <details><summary>It misunderstands me</summary><p>Hold the phone nearer and turn music down. Say names the way they are written on the screen. If it starts too soon or too late, tell the person who gave you the code.</p></details>
+    <details><summary>How do I remove it?</summary><p>On Windows: Settings, Apps, Munchi, Uninstall. On the phone: hold the icon and choose Uninstall. To remove its settings as well, delete the folder Munchi under %APPDATA% and %LOCALAPPDATA%.</p></details>
+    <details><summary>How do I know the files are the real ones?</summary><p>Their SHA-256 fingerprints:</p><p class="print"><span>Munchi-Setup.exe</span> <code>{{SETUP_SHA}}</code></p><p class="print"><span>Munchi.apk</span> <code>{{APK_SHA}}</code></p></details>
+  </section>
+</main>
+
+<footer class="cloth">
+  <div class="hem">
+    <p class="name">Munchi</p>
+    <p>A <i>munshi</i> is the trusted clerk who writes your letters and keeps your ledger.</p>
+    <p><a href="/privacy">Privacy</a></p>
+  </div>
+</footer>
+</body>
+</html>
