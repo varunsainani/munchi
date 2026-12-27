@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 import numpy as np
 import websockets
 
+from . import google
 from .actions import tools
 from .brain import RULES, _clean
 from .config import Settings
@@ -25,7 +26,7 @@ from .hear import RATE, to_float
 
 log = logging.getLogger("munchi.live")
 
-ADDRESS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+ADDRESS = google.LIVE
 MODEL = "gemini-4-live"
 SETUP_SECONDS = 9
 REST_SECONDS = 120  # after a refusal the backup takes over for this long
@@ -160,7 +161,7 @@ class LiveEar:
     @property
     def wanted(self) -> bool:
         return (self.settings.get("HEAR_ONLINE", "yes").lower() != "no" and self.settings.get("LIVE", "yes").lower() != "no"
-                and self.settings.has("GEMINI_API_KEY") and time.monotonic() >= self._rest_until)
+                and google.ready(self.settings) and time.monotonic() >= self._rest_until)
 
     @property
     def running(self) -> bool:
@@ -235,7 +236,7 @@ class LiveEar:
     async def _talk(self) -> bool:
         """One connection. True means the service wants to go on over a new one."""
         began = time.monotonic()
-        async with websockets.connect(f"{self.address}?key={self.settings.get('GEMINI_API_KEY')}", max_size=None, open_timeout=SETUP_SECONDS) as socket:
+        async with websockets.connect(google.live_address(self.settings) if self.address == ADDRESS else self.address, additional_headers=google.headers(self.settings), max_size=None, open_timeout=SETUP_SECONDS) as socket:
             self._socket = socket
             await self._send(setup=self._setup())
             first = json.loads(await asyncio.wait_for(socket.recv(), SETUP_SECONDS))

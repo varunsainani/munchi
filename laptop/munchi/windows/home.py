@@ -1,4 +1,4 @@
-"""Munchi's own window on Windows: the free key, the phone, the Chrome profile, and how things stand.
+"""Munchi's own window on Windows: the invite code or key, the phone, the Chrome profile, and how things stand.
 
 The bar shows what Munchi does. This window is for setting it up once, and can be closed
 afterwards. The small red band next to the clock brings it back.
@@ -16,7 +16,7 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
 
-from .. import config
+from .. import config, google
 from ..profiles import profiles
 from .desktop import program
 from .text import _families
@@ -139,20 +139,19 @@ class Home(QWidget):
         side.addWidget(self._label("Munchi", "name"))
         side.addWidget(self._label("Speak into your phone. This computer does it."))
         side.addSpacing(10)
-        side.addWidget(self._label("Your free Google key", "head"))
+        side.addWidget(self._label("Your invite code", "head"))
         self.key_state = self._label("")
         side.addWidget(self.key_state)
         row = QHBoxLayout()
         self.key = QLineEdit()
-        self.key.setEchoMode(QLineEdit.Password)
         self.key.setPlaceholderText("Paste the key here")
         self.key.returnPressed.connect(self._save_key)
-        self.save = QPushButton("Save key")
+        self.save = QPushButton("Save")
         self.save.clicked.connect(self._save_key)
         row.addWidget(self.key, 1)
         row.addWidget(self.save)
         side.addLayout(row)
-        get = QPushButton("Get a free key from Google")
+        get = QPushButton("No code? Use your own free Google key")
         get.setObjectName("quiet")
         get.setCursor(Qt.PointingHandCursor)
         get.clicked.connect(lambda: webbrowser.open(KEY_PAGE))
@@ -176,7 +175,7 @@ class Home(QWidget):
         side.addWidget(self.auto)
         side.addStretch(1)
         side.addWidget(self._label(
-            "While Munchi listens, the sound from your phone goes to Google, and so does a picture of the screen when you ask what is on it. It never deletes, pays or types passwords.", "small"))
+            "While Munchi listens, the sound from your phone goes to Google (with a code, by way of Munchi's server), and so does a picture of the screen when you ask what is on it. It never deletes, pays or types passwords.", "small"))
         return side
 
     def _right(self) -> QFrame:
@@ -206,21 +205,23 @@ class Home(QWidget):
             config.save_value(name, label)
 
     def _show_key(self) -> None:
-        there = self.settings.has("GEMINI_API_KEY")
-        self.key_state.setText("Your key works and stays on this computer." if there else "Munchi needs it to understand you. It costs nothing.")
-        self.key.setPlaceholderText("Paste another key to change it" if there else "Paste the key here")
+        own, code = self.settings.has("GEMINI_API_KEY"), google.invited(self.settings)
+        self.key_state.setText("Your own Google key works and stays on this computer." if own else "Your code works." if code
+                               else "Paste the code you were given, such as MUNCHI-7K2P-M9QX. A Google key works here too.")
+        self.key.setPlaceholderText("Paste another one to change it" if own or code else "Code or key")
 
     def _save_key(self) -> None:
         typed = self.key.text().strip()
         if not typed:
             return
         self.save.setEnabled(False)
-        self.key_state.setText("Checking the key with Google")
+        code = google.tidy_code(typed)
+        self.key_state.setText("Checking the code" if code else "Checking the key with Google")
 
         def check():
             from ..__main__ import key_problem
 
-            self.checked.emit(typed, key_problem("GEMINI_API_KEY", typed))
+            self.checked.emit(code or typed, google.code_problem(self.settings, code)[0] if code else key_problem("GEMINI_API_KEY", typed))
 
         threading.Thread(target=check, daemon=True).start()
 
@@ -229,8 +230,10 @@ class Home(QWidget):
         if problem:
             self.key_state.setText(problem)
             return
-        self.settings.values["GEMINI_API_KEY"] = typed
-        config.save_value("GEMINI_API_KEY", typed)
+        kept = {"INVITE_CODE": typed, "GEMINI_API_KEY": ""} if google.tidy_code(typed) else {"GEMINI_API_KEY": typed}
+        for name, value in kept.items():
+            self.settings.values[name] = value
+            config.save_value(name, value)
         self.key.clear()
         self._show_key()
 

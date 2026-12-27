@@ -17,12 +17,12 @@ import wave
 import httpx
 import numpy as np
 
+from . import google
 from .config import Settings
 
 log = logging.getLogger("munchi.ears")
 
 GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
-GEMINI = "https://generativelanguage.googleapis.com/v1beta/interactions"
 PATIENCE = 1.9  # after this the laptop's own result is good enough
 EMPTY_TALK = re.compile(r"^\W*(?:thank you|thanks for watching|thank you for watching|you|bye|okay)?\W*$", re.I)  # what these models say to silence
 
@@ -35,13 +35,13 @@ class OnlineEars:
 
     @property
     def wanted(self) -> bool:
-        return self.settings.get("HEAR_ONLINE", "yes").lower() != "no" and (self.settings.has("GROQ_API_KEY") or self.settings.has("GEMINI_API_KEY"))
+        return self.settings.get("HEAR_ONLINE", "yes").lower() != "no" and (self.settings.has("GROQ_API_KEY") or google.ready(self.settings))
 
     def _ways(self) -> list:
         ways = []
         if self.settings.has("GROQ_API_KEY"):
             ways += [("whisper-large-v3", self._groq), ("whisper-large-v3-turbo", self._groq)]
-        if self.settings.has("GEMINI_API_KEY"):
+        if google.ready(self.settings):
             ways.insert(1, ("gemini-transcribe-1", self._gemini))
         return [(name, ask) for name, ask in ways if self._resting.get(name, 0) <= time.monotonic()]
 
@@ -78,7 +78,7 @@ class OnlineEars:
 
     async def _gemini(self, model: str, sound: bytes) -> httpx.Response:
         return await self.client.post(
-            GEMINI, headers={"x-goog-api-key": self.settings.get("GEMINI_API_KEY")},
+            google.http_address(self.settings), headers=google.headers(self.settings),
             json={"model": model, "store": False, "input": [{"type": "audio", "mime_type": "audio/wav", "data": base64.b64encode(sound).decode()}],
                   "generation_config": {"transcription_config": {"custom_vocabulary": self.words[:200], "language_codes": ["en-IN"]}}})
 

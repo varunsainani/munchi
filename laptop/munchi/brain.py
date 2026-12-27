@@ -20,13 +20,14 @@ from functools import partial
 import httpx
 import numpy as np
 
+from . import google
 from .actions import Failed, tools
 from .config import Settings
 from .rules import LANGUAGE, TRANSLATE
 
 log = logging.getLogger("munchi.brain")
 
-GEMINI = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GEMINI = google.HTTP
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
 MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite"
 
@@ -122,7 +123,7 @@ class Brain:
 
     @property
     def ready(self) -> bool:
-        return self.settings.has("GEMINI_API_KEY") or self.settings.has("GROQ_API_KEY")
+        return google.ready(self.settings) or self.settings.has("GROQ_API_KEY")
 
     def _situation(self) -> str:
         people = ", ".join(c.name for c in self.settings.contacts) or "none saved"
@@ -218,7 +219,7 @@ class Brain:
         """Best first. Whoever has reached a free limit rests until it is over, and the careless spare comes last."""
         names = [m.strip() for m in self.settings.get("GEMINI_MODELS", MODELS).split(",") if m.strip()]
         now = time.monotonic()
-        gemini = [(m, partial(self._gemini, m)) for m in names if self._resting.get(m, 0) <= now] if self.settings.has("GEMINI_API_KEY") else []
+        gemini = [(m, partial(self._gemini, m)) for m in names if self._resting.get(m, 0) <= now] if google.ready(self.settings) else []
         spare = [("Groq", self._groq)] if self.settings.has("GROQ_API_KEY") and self._resting.get("Groq", 0) <= now else []
         return [*gemini[:3], *spare, *gemini[3:]]
 
@@ -250,8 +251,8 @@ class Brain:
         if picture:
             heard.append({"type": "image", "mime_type": "image/jpeg", "data": base64.b64encode(picture).decode()})
         data = await self._post(
-            model, self.gemini_url,
-            {"x-goog-api-key": self.settings.get("GEMINI_API_KEY")},
+            model, google.http_address(self.settings) if self.gemini_url == GEMINI else self.gemini_url,
+            google.headers(self.settings),
             {"model": model, "store": False, "system_instruction": rules,
              "input": heard, "tools": toolset, "generation_config": {"tool_choice": "any", **({"thinking_level": "minimal"} if model.startswith("gemini-3") else {})}})
         return [

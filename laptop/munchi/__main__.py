@@ -6,6 +6,7 @@ munchi chrome     sign in to websites in Munchi's own Chrome
 munchi my-chrome  let Munchi press things in your own Chrome too
 munchi contact    add someone Munchi may message
 munchi key        add a key safely: gemini, groq, whatsapp, email or name
+munchi invite     make a code for a friend, so they need no key: munchi invite "Zohaib"
 munchi check      see what is set up
 munchi ready      run this just before you present
 munchi try "..."  run one command without the phone"""
@@ -22,7 +23,7 @@ import threading
 import time
 from urllib.parse import quote
 
-from . import config
+from . import config, google
 
 
 def main() -> None:
@@ -31,7 +32,7 @@ def main() -> None:
 
         return serve()
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "ready", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "invite", "check", "ready", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--quiet", action="store_true", help="on Windows: start next to the clock, without opening the window")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
@@ -50,7 +51,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
     {"run": lambda: run(settings, not args.no_bar, quiet=args.quiet), "mic": laptop_mic, "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
-     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words),
+     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words), "invite": lambda: invite(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
 
@@ -181,6 +182,7 @@ def contact(args) -> None:
 KEYS = {
     "gemini": [("GEMINI_API_KEY", "Gemini key", True)],
     "groq": [("GROQ_API_KEY", "Groq key", True)],
+    "code": [("INVITE_CODE", "Invite code", False)],
     "whatsapp": [("WHATSAPP_TOKEN", "WhatsApp access token", True), ("WHATSAPP_PHONE_ID", "Phone number ID", False)],
     "email": [("GMAIL_ADDRESS", "Gmail address", False), ("GMAIL_APP_PASSWORD", "16 letter app password", True)],
     "name": [("OWNER_NAME", "Your name, as it should appear in messages", False)],
@@ -191,6 +193,9 @@ def key_problem(name: str, value: str) -> str:
     """Asks the service itself whether the key works. Empty means it does."""
     import httpx
 
+    if name == "INVITE_CODE":
+        code = google.tidy_code(value)
+        return google.code_problem(config.load(), code)[0] if code else "A code looks like MUNCHI-7K2P-M9QX."
     url, header = {
         "GEMINI_API_KEY": ("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {"x-goog-api-key": value}),
         "GROQ_API_KEY": ("https://api.groq.com/openai/v1/models", {"Authorization": f"Bearer {value}"}),
@@ -245,7 +250,7 @@ def key(words: list[str]) -> None:
             if not problem:
                 break
             print(problem)
-        typed_in[name] = typed
+        typed_in[name] = google.tidy_code(typed) if name == "INVITE_CODE" else typed
     note = "It stays on this laptop."
     if what == "whatsapp":
         problem, note = whatsapp_problem(typed_in["WHATSAPP_TOKEN"], typed_in["WHATSAPP_PHONE_ID"])
@@ -256,12 +261,18 @@ def key(words: list[str]) -> None:
     print("Saved.", note)
 
 
+def invite(words: list[str]) -> None:
+    from .invites import invite as work
+
+    work(words)
+
+
 def check(settings) -> None:
     from .hear import SPEECH
 
     rows = [
         ("Speech model", (config.MODELS_DIR / SPEECH).exists()),
-        ("Relay address", settings.has("RELAY_URL")), ("Gemini key", settings.has("GEMINI_API_KEY")), ("Groq backup key", settings.has("GROQ_API_KEY")),
+        ("Relay address", settings.has("RELAY_URL")), ("Google key or invite code", google.ready(settings)), ("Groq backup key", settings.has("GROQ_API_KEY")),
         ("WhatsApp", settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID")), ("Email", settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD")),
         (f"Contacts ({len(settings.contacts)})", bool(settings.contacts))]
     for name, ok in rows:
@@ -332,7 +343,7 @@ def run(settings, with_bar: bool, one: str = "", quiet: bool = False) -> None:
 
             home = Home(settings, lambda: pair_link(settings), bar.leave)
             show = lambda event: (bar.post(event), home.tell(event))  # noqa: E731
-            if not quiet or not settings.has("GEMINI_API_KEY"):
+            if not quiet or not google.ready(settings):
                 home.bring()
 
     async def work():

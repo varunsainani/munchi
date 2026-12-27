@@ -29,6 +29,8 @@ SETTINGS_TEMPLATE = """\
 
 # Brain: free key from https://aistudio.google.com/apikey
 GEMINI_API_KEY=
+# Instead of a key: a code from the person who runs the server
+INVITE_CODE=
 # Tried in this order. The next one starts when one is busy or slow
 GEMINI_MODELS=gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite
 # A sharper ear: the recording of each command goes to Groq or Google. "no" keeps all sound on the laptop
