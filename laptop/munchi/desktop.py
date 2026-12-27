@@ -1,0 +1,166 @@
+"""Windows, keys and settings on an X11 desktop."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+
+from Xlib import X, Xatom, display
+from Xlib.error import BadWindow, XError
+from Xlib.protocol import event
+
+
+@dataclass(frozen=True)
+class Window:
+    id: int
+    title: str
+    app: str  # WM_CLASS, lower case
+    pid: int
+
+
+def clean_env() -> dict[str, str]:
+    """Programs Munchi opens must not inherit its own Python setup."""
+    env = dict(os.environ)
+    for key in ("PYTHONNOUSERSITE", "PYTHONPATH", "VIRTUAL_ENV", "GDK_BACKEND"):
+        env.pop(key, None)
+    return env
+
+
+def run(*command: str, timeout: float = 8, stdin: str | None = None) -> str:
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, input=stdin, env=clean_env())
+    if done.returncode:
+        raise RuntimeError((done.stderr or done.stdout).strip() or f"{command[0]} failed")
+    return done.stdout.strip()
+
+
+def launch(*command: str) -> None:
+    subprocess.Popen(
+        command, env=clean_env(), start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+class Desktop:
+    def __init__(self):
+        self._x = display.Display()
+        self._root = self._x.screen().root
+        self._lock = threading.RLock()
+        self.moved_by_us = 0.0
+
+    def size(self) -> tuple[int, int]:
+        screen = self._x.screen()
+        return screen.width_in_pixels, screen.height_in_pixels
+
+    def name(self) -> str:
+        return self._x.get_display_name()
+
+    def _atom(self, name: str) -> int:
+        return self._x.intern_atom(name)
+
+    def _prop(self, window, name: str, kind=X.AnyPropertyType):
+        try:
+            found = window.get_full_property(self._atom(name), kind)
+            return found.value if found else None
+        except XError:
+            return None
+
+    def _tell(self, window, message: str, *data: int) -> None:
+        data = (list(data) + [0] * 5)[:5]
+        body = event.ClientMessage(window=window, client_type=self._atom(message), data=(32, data))
+        self._root.send_event(body, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        self._x.flush()
+
+    def windows(self) -> list[Window]:
+        """Normal windows, most recently used first."""
+        found = []
+        with self._lock:
+            normal = self._atom("_NET_WM_WINDOW_TYPE_NORMAL")
+            for wid in reversed(self._prop(self._root, "_NET_CLIENT_LIST_STACKING") or []):
+                window = self._x.create_resource_object("window", wid)
+                try:
+                    names = window.get_wm_class() or ("", "")
+                    title = self._prop(window, "_NET_WM_NAME") or window.get_wm_name() or ""
+                except (BadWindow, XError):
+                    continue
+                kinds = self._prop(window, "_NET_WM_WINDOW_TYPE")
+                if kinds is not None and len(kinds) and normal not in kinds:
+                    continue
+                if isinstance(title, bytes):
+                    title = title.decode("utf-8", "replace")
+                pid = self._prop(window, "_NET_WM_PID")
+                found.append(Window(wid, title, " ".join(names).lower(), int(pid[0]) if pid is not None and len(pid) else 0))
+        return found
+
+    def active(self) -> Window | None:
+        with self._lock:
+            value = self._prop(self._root, "_NET_ACTIVE_WINDOW")
+        wid = value[0] if value is not None and len(value) else 0
+        return next((w for w in self.windows() if w.id == wid), None)
+
+    def activate(self, wid: int) -> None:
+        with self._lock:
+            self._tell(self._x.create_resource_object("window", wid), "_NET_ACTIVE_WINDOW", 2, X.CurrentTime)
+
+    def close(self, wid: int) -> None:
+        with self._lock:
+            self._tell(self._x.create_resource_object("window", wid), "_NET_CLOSE_WINDOW", X.CurrentTime, 2)
+
+    def minimise(self, wid: int) -> None:
+        with self._lock:
+            self._tell(self._x.create_resource_object("window", wid), "WM_CHANGE_STATE", 3)
+
+    def _state(self, wid: int, on: bool, *names: str) -> None:
+        atoms = [self._atom(name) for name in names] + [0]
+        self._tell(self._x.create_resource_object("window", wid), "_NET_WM_STATE", int(on), atoms[0], atoms[1], 2)
+
+    def maximise(self, wid: int, on: bool = True) -> None:
+        with self._lock:
+            self._state(wid, on, "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ")
+
+    def keep_above(self, wid: int) -> None:
+        with self._lock:
+            self._state(wid, True, "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_STICKY")
+
+    def workarea(self) -> tuple[int, int, int, int]:
+        with self._lock:
+            area = self._prop(self._root, "_NET_WORKAREA", Xatom.CARDINAL)
+        screen = self._x.screen()
+        return tuple(area[:4]) if area is not None and len(area) >= 4 else (0, 0, screen.width_in_pixels, screen.height_in_pixels)
+
+    def tile(self, wid: int, side: str) -> None:
+        x, y, width, height = self.workarea()
+        half = width // 2
+        with self._lock:
+            self._state(wid, False, "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ")
+            window = self._x.create_resource_object("window", wid)
+            flags = 0 | (0b1111 << 8) | (2 << 12)
+            self._tell(window, "_NET_MOVERESIZE_WINDOW", flags, x if side == "left" else x + half, y, half, height)
+
+    def move(self, wid: int, x: int, y: int) -> None:
+        with self._lock:
+            window = self._x.create_resource_object("window", wid)
+            self._tell(window, "_NET_MOVERESIZE_WINDOW", 0 | (0b0011 << 8) | (2 << 12), x, y)
+
+    def show_desktop(self, on: bool = True) -> None:
+        with self._lock:
+            self._tell(self._root, "_NET_SHOWING_DESKTOP", int(on))
+
+    def pointer(self) -> tuple[int, int]:
+        with self._lock:
+            at = self._root.query_pointer()
+        return at.root_x, at.root_y
+
+    def keys(self, *combos: str) -> None:
+        self.moved_by_us = time.monotonic()
+        run("xdotool", "key", "--clearmodifiers", *combos)
+
+    def type(self, text: str) -> None:
+        self.moved_by_us = time.monotonic()
+        run("xdotool", "type", "--clearmodifiers", "--delay", "14", "--file", "-", stdin=text, timeout=20 + len(text) * 0.05)
+
+    def scroll(self, down: bool, amount: int = 6) -> None:
+        self.moved_by_us = time.monotonic()
+        run("xdotool", "click", "--repeat", str(amount), "--delay", "25", "5" if down else "4")

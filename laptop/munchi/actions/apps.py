@@ -1,0 +1,210 @@
+"""Opening apps, arranging windows, typing and shortcuts."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio  # noqa: E402
+from rapidfuzz import fuzz  # noqa: E402
+
+from ..desktop import launch
+from .core import Failed, action, choice, text
+
+NICKNAMES = {
+    "chrome": "google chrome", "browser": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code",
+    "code": "visual studio code", "file manager": "files", "word": "libreoffice writer", "writer": "libreoffice writer",
+    "excel": "libreoffice calc", "powerpoint": "libreoffice impress", "calc": "libreoffice calc", "notepad": "text editor",
+    "editor": "text editor", "command line": "terminal",
+}
+
+
+def installed() -> list[Gio.DesktopAppInfo]:
+    return [a for a in Gio.AppInfo.get_all() if a.should_show()]
+
+
+def app_scores(said: str) -> list[tuple[float, Gio.DesktopAppInfo]]:
+    said = re.sub(r"\b(the|my|app|application|program)\b", " ", said.lower()).strip()
+    said = NICKNAMES.get(said, re.sub(r"\s+", " ", said))
+    scored = []
+    for app in installed():
+        name = app.get_name().lower()
+        if name == said:
+            score = 100.0
+        elif said in name.split() or name in said.split():
+            score = 92.0
+        else:
+            score = fuzz.ratio(said, name)
+        scored.append((score, app))
+    return sorted(scored, key=lambda row: -row[0])
+
+
+async def find_app(ctx, said: str) -> Gio.DesktopAppInfo:
+    ranked = app_scores(said)
+    best = [row for row in ranked if row[0] >= 78]
+    if not best:
+        raise Failed(f"I can't find an app called {said}.")
+    top = [row for row in best if row[0] >= best[0][0] - 3]
+    names = list(dict.fromkeys(app.get_name() for _, app in top))
+    if best[0][0] < 100 and len(names) > 1:
+        picked = await ctx.ask(f"Which {said}?", names[:5])
+        return next(app for _, app in top if app.get_name() == names[picked])
+    return best[0][1]
+
+
+def windows_of(ctx, app: Gio.DesktopAppInfo) -> list:
+    marks = {(app.get_startup_wm_class() or "").lower(), Path(app.get_id() or "").stem.lower(),
+             Path(app.get_executable() or "").name.lower(), app.get_name().lower()} - {"", "env", "flatpak", "snap", "sh", "bash"}
+    return [w for w in ctx.desktop.windows() if any(m in w.app.split() or m == w.app for m in marks)]
+
+
+async def bring_up(ctx, app: Gio.DesktopAppInfo) -> None:
+    """Opens the app, or brings it forward if it is already open."""
+    open_now = windows_of(ctx, app)
+    if open_now:
+        ctx.desktop.activate(open_now[0].id)
+        await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == open_now[0].id, app.get_name(), 5)
+        return
+    before = {w.id for w in ctx.desktop.windows()}
+    launch("gio", "launch", app.get_filename())
+    await ctx.wait_until(
+        lambda: windows_of(ctx, app) or {w.id for w in ctx.desktop.windows()} - before, f"{app.get_name()} to open", 40)
+    fresh = windows_of(ctx, app) or [w for w in ctx.desktop.windows() if w.id not in before]
+    ctx.desktop.activate(fresh[0].id)
+
+
+@action("Open an app on the laptop, such as Files, Calculator or VS Code. Not for websites.", name=text("the app name"))
+async def open_app(ctx, name: str) -> str:
+    app = await find_app(ctx, name)
+    async with ctx.step(f"Open {app.get_name()}"):
+        await bring_up(ctx, app)
+    return f"{app.get_name()} is open"
+
+
+async def pick_window(ctx, name: str):
+    if not name or name in ("this", "it", "window", "this window", "the window"):
+        window = ctx.desktop.active()
+        if not window:
+            raise Failed("No window is open.")
+        return window
+    matches = [
+        w for w in ctx.desktop.windows()
+        if max(fuzz.partial_ratio(name.lower(), w.app), fuzz.partial_ratio(name.lower(), w.title.lower())) >= 85
+    ]
+    if not matches and (ranked := app_scores(name)) and ranked[0][0] >= 78:
+        matches = windows_of(ctx, ranked[0][1])
+    if not matches:
+        raise Failed(f"{name.capitalize()} isn't open.")
+    return matches[0]
+
+
+MOVES = ("close", "focus", "minimise", "maximise", "left", "right")
+
+
+@action(
+    "Close, focus, minimise or maximise a window, or place it on the left or right half of the screen.",
+    move=choice(*MOVES), name=text("the app or window name. Leave out for the current window", optional=True),
+)
+async def window(ctx, move: str, name: str = "") -> str:
+    target = await pick_window(ctx, name)
+    label = name.capitalize() if name and name not in ("this", "it") else "Window"
+    desk = ctx.desktop
+    async with ctx.step(f"{label}: {move}"):
+        if move == "close":
+            desk.close(target.id)
+            try:
+                await ctx.wait_until(lambda: target.id not in {w.id for w in desk.windows()}, f"{label} to close", 6)
+            except Failed:
+                raise Failed(f"{label} is asking something before it closes. Have a look.") from None
+        elif move == "minimise":
+            desk.minimise(target.id)
+        else:
+            desk.activate(target.id)
+            if move == "maximise":
+                desk.maximise(target.id)
+            elif move in ("left", "right"):
+                desk.tile(target.id, move)
+    return {"close": f"{label} is closed", "focus": f"{label} is in front", "minimise": f"{label} is minimised",
+            "maximise": f"{label} fills the screen"}.get(move, f"{label} is on the {move}")
+
+
+@action("Hide all windows and show the desktop.")
+async def show_desktop(ctx) -> str:
+    async with ctx.step("Show the desktop"):
+        ctx.desktop.show_desktop()
+    return "Here's your desktop"
+
+
+@action("Type words into the app that is open right now.", words=text("exactly what to type"))
+async def type_text(ctx, words: str) -> str:
+    active = ctx.desktop.active()
+    if not active:
+        raise Failed("Open an app first, then tell me what to type.")
+    if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", active.app):
+        raise Failed("I don't type into the terminal.")
+    async with ctx.step("Type it"):
+        ctx.desktop.type(words)
+    return "Typed"
+
+
+SHORTCUTS = {
+    "save": "ctrl+s", "undo": "ctrl+z", "redo": "ctrl+shift+z", "copy": "ctrl+c", "paste": "ctrl+v", "cut": "ctrl+x",
+    "select_all": "ctrl+a", "enter": "Return", "new_tab": "ctrl+t", "close_tab": "ctrl+w", "next_tab": "ctrl+Tab",
+    "refresh": "F5", "back": "alt+Left", "find": "ctrl+f", "print": "ctrl+p", "full_screen": "F11", "escape": "Escape",
+    "zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "scroll_down": "", "scroll_up": "",
+}
+
+
+@action("Use a common shortcut in the app that is open right now.", what=choice(*SHORTCUTS))
+async def shortcut(ctx, what: str) -> str:
+    active = ctx.desktop.active()
+    if not active:
+        raise Failed("No window is open.")
+    name = what.replace("_", " ")
+    async with ctx.step(name.capitalize()):
+        if what.startswith("scroll"):
+            ctx.desktop.scroll(down=what == "scroll_down")
+        else:
+            ctx.desktop.keys(SHORTCUTS[what])
+    return f"{name.capitalize()}: done"
+
+
+PLACES = ("Documents", "Downloads", "Desktop", "Pictures", "Videos", "Music")
+
+
+@action(
+    "Find a file or folder by name in Documents, Downloads, Desktop, Pictures, Videos or Music, and open it.",
+    name=text("words from the file name"),
+)
+async def open_file(ctx, name: str) -> str:
+    async with ctx.step("Look for the file"):
+        wanted = [w for w in re.findall(r"\w+", name.lower()) if w not in ("the", "my", "file", "folder", "pdf", "called")]
+        scored = []
+        for place in PLACES:
+            base = Path.home() / place
+            if base.name.lower() == " ".join(wanted):
+                scored.append((200.0, base))
+            for depth in ("*", "*/*"):
+                for path in base.glob(depth):
+                    if path.name.startswith(".") or "node_modules" in path.parts:
+                        continue
+                    stem = re.sub(r"[_\-.]+", " ", path.stem.lower())
+                    hits = sum(w in stem for w in wanted)
+                    if hits:
+                        scored.append((hits / len(wanted) * 100 + fuzz.ratio(" ".join(wanted), stem) / 10, path))
+        scored.sort(key=lambda row: (-row[0], -row[1].stat().st_mtime))
+    if not wanted or not scored or scored[0][0] < 50:
+        raise Failed(f"I couldn't find a file called {name}.")
+    close = [p for s, p in scored if s >= scored[0][0] - 2][:5]
+    path = close[0]
+    if len(close) > 1:
+        path = close[await ctx.ask("Which one?", [f"{p.name} ({p.parent.name})" for p in close])]
+    async with ctx.step(f"Open {path.name}"):
+        before = {w.id for w in ctx.desktop.windows()} | {(w.id, w.title) for w in ctx.desktop.windows()}
+        launch("xdg-open", str(path))
+        await ctx.wait_until(
+            lambda: any((w.id, w.title) not in before for w in ctx.desktop.windows()), f"{path.name} to open", 40)
+    return f"{path.name} is open"

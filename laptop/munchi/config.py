@@ -21,6 +21,8 @@ SETTINGS_TEMPLATE = """\
 # Brain: free key from https://aistudio.google.com/apikey
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.8-flash
+# "yes" also sends the recording of hard commands, which helps with names
+SEND_VOICE_TO_BRAIN=no
 # Backup brain: free key from https://console.groq.com/keys
 GROQ_API_KEY=
 GROQ_MODEL=openai/gpt-oss-120b
