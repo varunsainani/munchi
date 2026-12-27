@@ -16,6 +16,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..refused import Refused
 from .desktop import launch, program, run, user32
 
 ACCENTS = ("orange", "blue", "purple", "red", "green")
@@ -63,7 +64,7 @@ def set_dark(dark: bool):
 
 
 def set_accent(colour: str):
-    raise RuntimeError("Windows doesn't let me change the accent colour. I can open its settings page for you.")
+    raise Refused("Windows doesn't let me change the accent colour. I can open its settings page for you.")
 
 
 def wallpapers() -> list[Path]:
@@ -76,7 +77,7 @@ def set_wallpaper(picture: Path):
     old = str(_read(r"Control Panel\Desktop", "WallPaper", ""))
     put = lambda path: user32.SystemParametersInfoW(20, 0, ctypes.c_wchar_p(path), 3)  # noqa: E731
     if not put(str(picture)):
-        raise RuntimeError("Windows didn't accept that picture.")
+        raise Refused("Windows didn't accept that picture.")
     return lambda: put(old)
 
 
@@ -94,7 +95,7 @@ def _speaker():
             return device.EndpointVolume
         return device.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
     except (OSError, AttributeError, comtypes.COMError):
-        raise RuntimeError("I can't find a speaker on this laptop.") from None
+        raise Refused("I can't find a speaker on this laptop.") from None
 
 
 def volume_now() -> tuple[int, bool]:
@@ -164,12 +165,12 @@ def flip(what: str, on: bool) -> None:
             return bool(radios)
 
         if not _wait(work()):
-            raise RuntimeError(f"This laptop has no {'Wi-Fi' if what == 'wifi' else 'Bluetooth'} that I can switch.")
+            raise Refused(f"This laptop has no {'Wi-Fi' if what == 'wifi' else 'Bluetooth'} that I can switch.")
     elif what == "do_not_disturb":
         _write(TOASTS, "NOC_GLOBAL_SETTING_TOASTS_ENABLED", int(not on))
         _write(r"Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", int(not on))
     else:
-        raise RuntimeError("Windows doesn't let me switch the night light. Say “open the display settings” and I'll take you there.")
+        raise Refused("Windows doesn't let me switch the night light. Say “open the display settings” and I'll take you there.")
 
 
 def notifications_hidden() -> bool:
@@ -330,8 +331,8 @@ def start_app(app: App) -> None:
 
 
 def writer() -> str:
-    """The program that writes documents, or nothing."""
-    return "libreoffice" if program("soffice") else ""
+    """The kind of document that something here can open: Word, LibreOffice, or at least Notepad."""
+    return "rtf" if program("winword") else "fodt" if program("soffice") else "txt"
 
 
 def stay_awake():

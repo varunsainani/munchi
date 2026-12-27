@@ -462,3 +462,24 @@ async def test_notes_are_kept_and_read_back(munchi):
 ])
 def test_asks_again_only_when_something_may_be_left(words, last_step, more):
     assert Runner._maybe_more(words, last_step) is more
+
+
+def test_a_document_for_word_keeps_every_letter():
+    from munchi.actions.notes import as_rtf
+
+    made = as_rtf("Leave {today}", ["I am ill.", "سلام"])
+    made.encode("ascii")
+    assert made.startswith("{\\rtf1") and "Leave \\u123?today\\u125?" in made and "\\u1587?" in made and made.count("\\par\n") == 3
+
+
+@pytest.mark.parametrize("error,said", [("refused", "Google Chrome isn't installed on this laptop."), ("other", "Something went wrong, so I stopped.")])
+async def test_only_plain_reasons_are_told(munchi, monkeypatch, error, said):
+    from munchi.refused import Refused
+
+    async def broken(ctx, **_):
+        raise Refused("Google Chrome isn't installed on this laptop.") if error == "refused" else RuntimeError("exit code 7: wpctl")
+
+    old = REGISTRY["tell"]
+    monkeypatch.setitem(REGISTRY, "tell", old.__class__("tell", "", old.params, old.required, broken, old.uses))
+    await munchi.begin("what time is it")
+    assert last(munchi, "result")["text"] == said

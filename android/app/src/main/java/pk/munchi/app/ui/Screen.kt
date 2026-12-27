@@ -304,7 +304,7 @@ private fun TableSlip(model: MunchiModel) {
 private fun PairPage(model: MunchiModel, dye: Dye) {
     var problem by remember { mutableStateOf("") }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
-        if (result.contents != null && !model.pair(result.contents)) problem = "That isn't a Munchi code. Run “munchi pair” on the laptop."
+        if (result.contents != null && !model.pair(result.contents)) problem = "That isn't a Munchi code. Open Munchi on your computer to see it."
     }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().stitched(dye.thread, 12.dp, 30.dp).padding(horizontal = 36.dp),
@@ -319,7 +319,7 @@ private fun PairPage(model: MunchiModel, dye: Dye) {
         Text("Munchi", style = Type.name, color = dye.words)
         Text("Speak here. Your laptop does it.", style = Type.loud, color = dye.words, textAlign = TextAlign.Center)
         Spacer(Modifier.height(16.dp))
-        Text("On your laptop, run “munchi pair”, then scan the code it shows.", style = Type.body, color = dye.words, textAlign = TextAlign.Center)
+        Text("Open Munchi on your computer, then scan the code it shows.", style = Type.body, color = dye.words, textAlign = TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (problem.isNotEmpty()) Text(problem, style = Type.body, color = Marigold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(14.dp))

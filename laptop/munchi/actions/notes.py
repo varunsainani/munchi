@@ -8,6 +8,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from .. import host
 from ..desktop import launch
 from ..maths import as_sum, nice, work_out, written
 from ..words import likeness, nice_time, rupees, when
@@ -125,20 +126,38 @@ async def write_document(ctx, title: str, body: str) -> str:
     folder = Path.home() / "Documents/Munchi"
     folder.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^\w \-]", "", title).strip()[:60] or "Note"
-    target = folder / f"{name}.fodt"
+    kind = host.writer()  # the kind of document that something on this computer can open
+    target = folder / f"{name}.{kind}"
     copy = 2
     while target.exists():
-        target, copy = folder / f"{name} {copy}.fodt", copy + 1
+        target, copy = folder / f"{name} {copy}.{kind}", copy + 1
     async with ctx.step("Write the document"):
-        paragraphs = "".join(f'<text:p text:style-name="Body">{html.escape(p.strip())}</text:p>' for p in body.split("\n") if p.strip())
-        target.write_text(DOCUMENT.format(title=html.escape(title), body=paragraphs), encoding="utf-8")
-    async with ctx.step("Open it in Writer"):
-        launch("libreoffice", "--writer", str(target))
+        parts = [p.strip() for p in body.split("\n") if p.strip()]
+        if kind == "fodt":
+            paragraphs = "".join(f'<text:p text:style-name="Body">{html.escape(p)}</text:p>' for p in parts)
+            target.write_text(DOCUMENT.format(title=html.escape(title), body=paragraphs), encoding="utf-8")
+        elif kind == "rtf":
+            target.write_text(as_rtf(title, parts), encoding="ascii")
+        else:
+            target.write_text("\n\n".join([title, *parts]) + "\n", encoding="utf-8")
+    async with ctx.step("Open the document"):
+        launch(*(("libreoffice", "--writer") if kind == "fodt" else ("xdg-open",)), str(target))
         opened = lambda: [w for w in ctx.desktop.windows() if target.stem.lower() in w.title.lower()]  # noqa: E731
-        await ctx.wait_until(opened, "Writer to open", 60)
-        await ctx.settle(opened()[0].id, "Writer")
+        await ctx.wait_until(opened, "the document to open", 60)
+        await ctx.settle(opened()[0].id, "The document")
         ctx.recent.add("document", title, opened()[0].id, path=str(target))
     return f"“{title}” is ready"
+
+
+def as_rtf(title: str, parts: list[str]) -> str:
+    """A document for Word. Letters outside plain English are written as numbers there."""
+    def safe(words: str) -> str:
+        units = words.encode("utf-16-le")
+        codes = [int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2)]
+        return "".join(chr(c) if c < 128 and chr(c) not in "\\{}" else f"\\u{c - 65536 if c > 32767 else c}?" for c in codes)
+
+    lines = "".join(f"\\pard\\sa240\\sl336\\slmult1\\fs24 {safe(p)}\\par\n" for p in parts)
+    return f"{{\\rtf1\\ansi\\deff0{{\\fonttbl{{\\f0 Calibri;}}}}\n\\pard\\sa280\\b\\fs40 {safe(title)}\\b0\\par\n{lines}}}"
 
 
 DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>

@@ -24,6 +24,7 @@ from .actions.core import QUIET, SCREEN
 from .brain import Brain
 from .config import Settings
 from .recent import HIM, Recent
+from .refused import Refused
 from .rules import Unsure, not_ours, read, tidy
 from .store import Store
 
@@ -489,7 +490,7 @@ class Runner:
             ok, result = True, in_short(results)
         except asyncio.CancelledError:
             result = job.why_stopped
-        except (Failed, Stopped) as error:
+        except (Failed, Stopped, Refused) as error:
             result = str(error)
         except Exception:
             log.exception("%s broke", name or "planning")

@@ -17,6 +17,8 @@ from pathlib import Path
 
 import psutil
 
+from ..refused import Refused
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
@@ -109,10 +111,11 @@ def launch(*command: str) -> None:
     if first == "xdg-open":
         os.startfile(rest[0])
         return
-    if first in ("google-chrome", "firefox"):
-        path = program({"google-chrome": "chrome"}.get(first, first))
+    if first in ("google-chrome", "firefox", "libreoffice"):
+        path = program({"google-chrome": "chrome", "libreoffice": "soffice"}.get(first, first))
         if not path:
-            raise RuntimeError(f"{'Google Chrome' if first == 'google-chrome' else 'Firefox'} isn't installed on this laptop.")
+            name = {"google-chrome": "Google Chrome", "firefox": "Firefox", "libreoffice": "LibreOffice"}[first]
+            raise Refused(f"{name} isn't installed on this laptop.")
         extra = ["--force-renderer-accessibility"] if first == "google-chrome" and "--force-renderer-accessibility" not in rest else []
         first, rest = path, [*extra, *rest]
     subprocess.Popen([first, *rest], env=clean_env(), close_fds=True, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
@@ -345,7 +348,7 @@ class Desktop:
                 finally:
                     user32.CloseClipboard()
             time.sleep(0.05)
-        raise RuntimeError("The clipboard is busy.")
+        raise Refused("The clipboard is busy.")
 
     def _get(self, kind: int) -> bytes:
         def work():

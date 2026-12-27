@@ -242,8 +242,8 @@ def start_app(app: Gio.DesktopAppInfo) -> None:
 
 
 def writer() -> str:
-    """The program that writes documents, or nothing."""
-    return "libreoffice" if shutil.which("libreoffice") else ""
+    """The kind of document that something here can open."""
+    return "fodt" if shutil.which("libreoffice") else "txt"
 
 
 def stay_awake():
