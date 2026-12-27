@@ -1,9 +1,11 @@
 """Uses a real Windows desktop: opens programs, types, moves windows, works in Chrome. Run by hand or by GitHub, not by pytest."""
 
 import asyncio
+import http.server
 import os
 import re
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -121,6 +123,26 @@ def _():
 CHROME = {}
 
 
+class Page(http.server.BaseHTTPRequestHandler):
+    """A page of our own, because public sites limit how often GitHub's machines may visit them."""
+
+    def do_GET(self):  # noqa: N802
+        text = "<p>Lahore is the capital of Punjab and its largest city. " + "People have lived here for a very long time. " * 45 + "</p>"
+        page = f"<title>{self.path.strip('/') or 'Start'} - Test page</title><h1>Lahore</h1><a href='/history'>View history</a> <a href='/search'>Search</a>{text}"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(page.encode())
+
+    def log_message(self, *_):
+        pass
+
+
+pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+threading.Thread(target=pages.serve_forever, daemon=True).start()
+HERE = f"http://127.0.0.1:{pages.server_port}"
+
+
 def chrome():
     return next((w for w in desk.windows() if w.id == CHROME["id"]), None)
 
@@ -128,7 +150,7 @@ def chrome():
 @step("chrome: open a page and read it")
 def _():
     before = {w.id for w in desk.windows()}
-    launch("google-chrome", "--no-first-run", "--no-default-browser-check", "--new-window", "https://en.wikipedia.org/wiki/Lahore")
+    launch("google-chrome", "--no-first-run", "--no-default-browser-check", "--new-window", f"{HERE}/Lahore")
     window = wait(lambda: next((w for w in desk.windows() if w.id not in before and "google-chrome" in w.app and "Lahore" in w.title), None), "the page", 40)
     CHROME["id"] = window.id
     desk.maximise(window.id)
@@ -142,9 +164,9 @@ def _():
 @step("chrome: tabs")
 def _():
     desk.activate(chrome().id)
-    launch("google-chrome", "https://example.com/")
+    launch("google-chrome", f"{HERE}/Second")
     names, showing = wait(lambda: (t := screen.tab_names(chrome().pid, chrome().title)) and len(t[0]) == 2 and t, "a second tab")
-    wait(lambda: "Example" in chrome().title, "example.com")
+    wait(lambda: "Second" in chrome().title, "the second page")
     count, address, buttons = screen.EYES.ask(do="tabs", pid=chrome().pid, title=chrome().title).values()
     assert screen.tab_do(chrome().pid, chrome().title, 0, "show")
     wait(lambda: "Lahore" in chrome().title, "the first tab")
