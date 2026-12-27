@@ -69,20 +69,62 @@ def laptop_mic() -> None:
         pass
 
 
-def adb(*command: str) -> str:
+APP = "pk.munchi.app"
+WHY_NOT = {  # what adb says when a phone refuses the app, and what helps
+    "USER_RESTRICTED": "The phone refused the app. In Developer options, turn on “Install via USB” (Xiaomi, Redmi, Poco, Vivo, Oppo and Realme have it), then try again.",
+    "UPDATE_INCOMPATIBLE": "An older Munchi is on the phone. Uninstall it there, then try again.",
+    "INSUFFICIENT_STORAGE": "The phone is full. Free some space, then try again.",
+}
+
+
+def adb(*command: str, patience: int = 30) -> str:
     from pathlib import Path
 
     tool = Path.home() / "Android/Sdk/platform-tools/adb"
-    done = subprocess.run([str(tool) if tool.exists() else "adb", *command], capture_output=True, text=True, timeout=30)
+    done = subprocess.run([str(tool) if tool.exists() else "adb", *command], capture_output=True, text=True, timeout=patience)
     if done.returncode:
-        sys.exit((done.stderr or done.stdout).strip())
+        said = (done.stderr or done.stdout).strip()
+        sys.exit(next((help for mark, help in WHY_NOT.items() if mark in said), said))
     return done.stdout.strip()
 
 
+def the_phone() -> None:
+    """Goes on only if exactly one phone is plugged in and lets this laptop in."""
+    states = [line.split()[1] for line in adb("devices").splitlines()[1:] if len(line.split()) > 1]
+    if not states:
+        sys.exit("I can't see a phone. Plug it in with a cable that also carries data, and turn on USB debugging:\n"
+                 "  Settings > About phone > tap “Build number” seven times, then Developer options > USB debugging.")
+    if len(states) > 1:
+        sys.exit("More than one phone is connected. Leave only yours plugged in.")
+    if states[0] != "device":
+        sys.exit("Unlock the phone and tap “Allow” on the question about USB debugging, then run this again.")
+
+
+def install_app() -> None:
+    """Puts this version of the app on the phone, unless it is there already."""
+    import hashlib
+    from pathlib import Path
+
+    ours = Path(__file__).resolve().parents[2] / "Munchi.apk"
+    there = adb("shell", f"pm path {APP} || true")
+    if not ours.exists():
+        if there:
+            return
+        sys.exit(f"The app isn't on the phone, and I can't find {ours}. Build it first.")
+    if there and adb("shell", f"sha256sum {there.splitlines()[0].removeprefix('package:')}").split()[0] == hashlib.sha256(ours.read_bytes()).hexdigest():
+        return
+    print("Installing the app. If the phone asks, tap Install.")
+    adb("install", "-r", str(ours), patience=180)
+
+
 def phone(settings) -> None:
+    the_phone()
+    install_app()
     adb("reverse", f"tcp:{config.LOCAL_PORT}", f"tcp:{config.LOCAL_PORT}")
-    adb("shell", f"am start -a android.intent.action.VIEW -d '{pair_link(settings)}' pk.munchi.app")
-    print("The phone is paired and the USB path is open.")
+    adb("shell", f"am start -a android.intent.action.VIEW -d '{pair_link(settings)}' {APP}")
+    print("The phone is paired. Unlock it, allow the microphone, and speak.")
+    if settings.get("RELAY_URL"):
+        print("You can pull out the cable now. It goes on over the internet.")
 
 
 def chrome() -> None:
