@@ -30,15 +30,19 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 
 These run at once, without an internet brain. With a free Gemini key, Munchi also understands harder requests and can write letters and emails.
 
+Tap once and talk. Munchi keeps listening while it works, so you can say the next thing, answer its question ("the second one") or talk to somebody else in between. It stops when you tap again or say "stop listening".
+
+It opens pages in windows of their own and leaves your windows alone. "That tab", "it" and "everything you opened" mean what Munchi opened.
+
 ## How it stays safe
 
 - **Only your phone.** Munchi takes commands only from a phone that was paired with this laptop. Whoever holds it can speak, with nothing to set up.
 - **A fixed list of actions.** The brain can only choose from the list in `laptop/munchi/actions`. It can press buttons in any window by their name, but never ones that delete, pay or sign out, and it never touches passwords. It can't run commands of its own.
 - **Its own Chrome.** Websites open in a normal Chrome window with Munchi's own profile. Your profiles are only opened when you name one, and never read or controlled.
 - **Wait, ask, or stop.** Two people called Zohaib means a question. Slow internet means waiting. A dropped connection while sending means it tells you, and never sends twice.
-- **You can always stop it.** Tap the button, say "stop", or move the mouse.
+- **You can always stop it.** Say "stop" or tap "Stop task" for the task, move the mouse to take the screen back, and tap the button or say "stop listening" to end the listening.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
-- **Private.** The laptop can recognise speech by itself. With a Gemini or Groq key, the recording of each command is also sent to Groq or Google, because they hear accents and names better. `HEAR_ONLINE=no` in the settings keeps all sound on the laptop. With a Gemini or Groq key, the text of harder commands, the names of your contacts and, when you ask about a window or let Munchi work in one, the text of that window are sent there. Numbers and addresses of contacts are not.
+- **What leaves the laptop.** With a Gemini key, the phone's sound goes to Google's live voice service from the tap that starts listening until the tap that ends it, together with the names of your contacts, the titles of your open windows and what Munchi did last. If that service is away, each sentence goes to Groq or Google on its own. When you ask about the screen, a picture of it and the text of the window in front go to Google. `LIVE=no`, `SEE_SCREEN=no` and `HEAR_ONLINE=no` in the settings turn these off one by one; with the last one all sound stays on the laptop. Free keys may allow the provider to use what is sent to improve its services.
 
 ## Set it up
 
