@@ -31,6 +31,10 @@ for name in ("style.css", "page.js", "icon.svg", "privacy.html", "404.html"):
 for name in ("pictures", "fonts"):
     shutil.copytree(HERE / name, OUT / name)
 
+# Cloudflare Pages: only the installer needs the small program, everything else is plain files.
+shutil.copy(HERE / "worker.js", OUT / "_worker.js")
+(OUT / "_routes.json").write_text(json.dumps({"version": 1, "include": ["/download/Munchi-Setup.exe"], "exclude": []}))
+
 setup, apk = (HERE.parent / "Munchi-Setup.exe").read_bytes(), (HERE.parent / "Munchi.apk").read_bytes()
 shutil.copy(HERE.parent / "Munchi.apk", OUT / "download/Munchi.apk")
 parts = []

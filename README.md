@@ -68,14 +68,14 @@ Only a fingerprint of each code is kept. `cd relay && npm test` runs the server 
 
 ## Website
 
-`site/` holds the page where other people get Munchi for Windows and Android. It takes `Munchi-Setup.exe` and `Munchi.apk` from the top folder:
+`site/` holds https://munchi-app.pages.dev, where other people get Munchi for Windows and Android. It takes `Munchi-Setup.exe` and `Munchi.apk` from the top folder:
 
 ```
-laptop/.venv/bin/python site/build.py https://<address of the site>
-cd site && ../relay/node_modules/.bin/wrangler deploy
+laptop/.venv/bin/python site/build.py https://munchi-app.pages.dev
+cd site && ../relay/node_modules/.bin/wrangler pages deploy dist --project-name munchi-app --branch main --force
 ```
 
-One stored file may only have 25 MB, so the installer is kept in parts and `site/worker.js` joins them during the download.
+One stored file may only have 25 MB, so the installer is kept in parts and `site/worker.js` joins them during the download. `--force` keeps the short `pages.dev` address; without it Cloudflare's tool makes a Worker with a long one.
 
 ## Set it up on Ubuntu
 
