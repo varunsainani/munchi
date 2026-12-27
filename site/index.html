@@ -24,17 +24,18 @@
         <a class="button" data-for="computer" href="/download/Munchi-Setup.exe" download>Download for Windows</a>
         <a class="button" data-for="phone" href="/download/Munchi.apk" download>Download for Android</a>
       </div>
-      <p class="fine">You need both, and an invite code. <a href="#set-up">See how to set it up</a></p>
+      <p class="fine">You need both, and an invite code. <a href="#prices">Get a code</a> or <a href="#set-up">see how to set it up</a></p>
     </div>
     <div class="stage">
       <button class="band" type="button" aria-describedby="said">
         <canvas width="640" height="640" aria-hidden="true"></canvas>
-        <span class="unseen">Try it: play an example</span>
+        <span class="unseen">Show the next example</span>
       </button>
-      <div class="said" id="said" aria-live="polite">
+      <div class="said" id="said">
         <p class="words">Tap the band to see what it does</p>
-        <p class="note">Only an example. Nothing is recorded here.</p>
+        <p class="note"></p>
       </div>
+      <p class="fine">Only examples. Nothing is recorded here. <button class="hold" type="button" hidden>Pause</button></p>
     </div>
   </div>
 </header>
@@ -121,6 +122,66 @@
     <figure class="phone"><img src="/pictures/ask.webp" width="540" height="1170" alt="The app asking: To Nadia Khan, by Slack, I am ten minutes late. Shall I send this? With the answers Yes and No" loading="lazy"></figure>
   </section>
 
+  <section class="prices" id="prices">
+    <h2>What it costs</h2>
+    <p class="intro">The band is bought once. Basic or Plus is paid by the month.</p>
+    <div class="tags">
+      <article class="tag">
+        <h3>Band</h3>
+        <p class="price"><b>Rs. 4,000</b> once</p>
+        <p>A button on your wrist instead of the phone in your hand.</p>
+        <p>We're still building it. Until it's ready, your phone is the band.</p>
+        <a class="button" href="#get-code" data-plan="Band">Tell me when it's ready</a>
+      </article>
+      <article class="tag">
+        <h3>Basic</h3>
+        <p class="price"><b>Rs. 500</b> a month</p>
+        <ul>
+          <li>Voice commands in English, with Urdu to come</li>
+          <li>Up to 3 connected apps</li>
+          <li>Alarms, reminders and simple messages</li>
+          <li>Finds what you did in the last 7 days</li>
+          <li>Standard support</li>
+        </ul>
+        <a class="button" href="#get-code" data-plan="Basic">Get a code for Basic</a>
+      </article>
+      <article class="tag">
+        <h3>Plus</h3>
+        <p class="price"><b>Rs. 1,000</b> a month</p>
+        <ul>
+          <li>Everything in Basic</li>
+          <li>All apps Munchi can use</li>
+          <li>Finds anything you ever did with it</li>
+          <li>Udhaar ledger, with sales reports to come</li>
+          <li>Your questions answered first</li>
+        </ul>
+        <a class="button" href="#get-code" data-plan="Plus">Get a code for Plus</a>
+      </article>
+    </div>
+
+    <form class="ask" id="get-code" action="/ask" method="post">
+      <div>
+        <h3>Get your code</h3>
+        <p>Tell us where to send it. A person reads every request, so it can take a day or two.</p>
+        <p>You don't pay here. We'll write to you before anything costs money. While Munchi is being tried out, every code opens everything.</p>
+      </div>
+      <div class="fields">
+        <fieldset>
+          <legend>What would you like?</legend>
+          <label><input type="radio" name="plan" value="Basic" checked> Basic</label>
+          <label><input type="radio" name="plan" value="Plus"> Plus</label>
+          <label><input type="radio" name="plan" value="Band"> Band</label>
+        </fieldset>
+        <label class="field">Your name <input name="name" autocomplete="name" required minlength="2" maxlength="60"></label>
+        <label class="field">Email or WhatsApp number <input name="contact" required maxlength="100" placeholder="+92 300 0000000" aria-describedby="answer"></label>
+        <label class="trap" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+        <button class="button" type="submit">Ask for a code</button>
+        <p class="answer" id="answer" role="status"></p>
+      </div>
+      <p class="fine">We use this only to answer you, and delete it after 90 days at the latest. <a href="/privacy">Privacy</a></p>
+    </form>
+  </section>
+
   <section class="way">
     <h2>Where your words go</h2>
     <div class="route">
@@ -134,7 +195,7 @@
 
   <section class="help">
     <h2>If something doesn't work</h2>
-    <details><summary>I don't have an invite code</summary><p>Ask the person who told you about Munchi. You can also use your own free Google key: choose <b>Use your own free Google key</b> in Munchi's window and follow Google's page.</p></details>
+    <details><summary>I don't have an invite code</summary><p><a href="#get-code">Ask for one here.</a> You can also use your own free Google key: choose <b>Use your own free Google key</b> in Munchi's window and follow Google's page.</p></details>
     <details><summary>Windows won't let me run it</summary><p>In the blue window, choose <b>More info</b>. Only then does the button <b>Run anyway</b> appear. If your computer belongs to a school or company, it may be blocked for good.</p></details>
     <details><summary>Android says the app is blocked</summary><p>Allow your browser under Settings, Apps, Special access, Install unknown apps. From 2027 Google checks who made an app. If your phone refuses it for that reason, tell the person who gave you the code.</p></details>
     <details><summary>The app says “Laptop is offline”</summary><p>Munchi has to be running on the computer. Look for the red ring next to the clock, or open Munchi from the Start menu. Both need the internet.</p></details>

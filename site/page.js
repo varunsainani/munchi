@@ -65,13 +65,16 @@ if (band) {
     }
   }
 
-  let last = 0;
+  let last = 0, running = 0;
   function frame(now) {
     const passed = Math.min((now - last) / 1000, 0.1);
     last = now;
-    energy += (wanted * (mood === "listening" ? 0.55 + 0.45 * Math.sin(now / 130) * Math.sin(now / 71) : 1) - energy) * Math.min(1, passed * 9);
-    closed += ((mood === "done" ? 0.85 : 0) - closed) * Math.min(1, passed * 7);
-    if (seen) draw(now / 1000);
+    if (!paused) {
+      energy += (wanted * (mood === "listening" ? 0.55 + 0.45 * Math.sin(now / 130) * Math.sin(now / 71) : 1) - energy) * Math.min(1, passed * 9);
+      closed += ((mood === "done" ? 0.85 : 0) - closed) * Math.min(1, passed * 7);
+      running += passed;
+    }
+    if (seen) draw(running);
     if (!still.matches) requestAnimationFrame(frame);
   }
 
@@ -107,16 +110,34 @@ if (band) {
     drying = setTimeout(finish, 900);
   }
 
-  // What the band shows when it is pressed: things Munchi really does, in the words it really uses.
+  // What the band shows, one after the other and without end: things Munchi really does, in the words it really uses.
   const SCENES = [
     [["listening", "Open Wikipedia and look for Lahore"], ["working", "Open Wikipedia and look for Lahore", "Find Lahore on Wikipedia"], ["done", "Here is Lahore on Wikipedia", "I'm still listening"]],
     [["listening", "What is 18 percent of 4,500?"], ["done", "18% of 4500 = 810", "I'm still listening"]],
     [["listening", "Tell Nadia on Slack that I'm ten minutes late"], ["asking", "To Nadia Khan, by Slack: “I'm ten minutes late.” Shall I send this?", "Now you say yes, no, or something else"], ["listening", "Yes, send it"], ["done", "Sent to Nadia Khan", "I'm still listening"]],
+    [["listening", "Write a note that the report is due on Monday"], ["working", "Write a note that the report is due on Monday", "On it"], ["done", "Noted: the report is due on Monday", "I'm still listening"]],
   ];
-  let turn = 0, playing = 0;
-  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const hold = document.querySelector(".hold");
+  let turn = 0, playing = 0, paused = false;
+  // Time only passes while somebody can see it.
+  const wait = async (ms) => {
+    for (let left = ms; left > 0; ) {
+      await new Promise((done) => setTimeout(done, Math.min(left, 100)));
+      if (seen && !document.hidden && !paused) left -= 100;
+    }
+  };
   async function play() {
-    const mine = ++playing, scene = SCENES[turn++ % SCENES.length];
+    const mine = ++playing;
+    do {
+      await show(SCENES[turn++ % SCENES.length], mine);
+      if (mine !== playing) return;
+      become("idle");
+      words.textContent = "Tap the band for the next one";
+      note.textContent = "";
+      await wait(1800);
+    } while (mine === playing && !still.matches);
+  }
+  async function show(scene, mine) {
     for (const [next, text, more = ""] of scene) {
       become(next);
       note.textContent = more;
@@ -134,17 +155,44 @@ if (band) {
       }
       if (mine !== playing) return;
     }
-    become("idle");
-    words.textContent = turn < SCENES.length ? "Tap for another one" : "Tap the band to see what it does";
-    note.textContent = "Only an example. Nothing is recorded here.";
   }
 
-  band.addEventListener("click", play);
+  const pause = (on) => {
+    paused = on;
+    hold.textContent = on ? "Go on" : "Pause";
+  };
+  hold.hidden = still.matches;
+  hold.addEventListener("click", () => pause(!paused));
+  band.addEventListener("click", () => { pause(false); play(); });
   new IntersectionObserver(([entry]) => (seen = entry.isIntersecting)).observe(band);
   read();
   if (still.matches) draw(0);
   else {
     requestAnimationFrame(frame);
-    setTimeout(() => { if (!playing && seen && scrollY < 80) play(); }, 1600);
+    setTimeout(() => { if (!playing) play(); }, 1200);
   }
+}
+
+// Asking for a code without leaving the page. Without this script the form still works by itself.
+const form = document.querySelector(".ask");
+if (form) {
+  const answer = form.querySelector(".answer"), send = form.querySelector("button");
+  for (const link of document.querySelectorAll("[data-plan]")) link.addEventListener("click", () => { form.elements.plan.value = link.dataset.plan; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    send.disabled = true;
+    answer.dataset.good = "";
+    answer.textContent = "Sending";
+    let good = false, words = "We couldn't be reached. Check your internet and try again.";
+    try {
+      const reply = await fetch(form.action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      const said = await reply.json();
+      good = reply.ok;
+      words = good ? (form.elements.plan.value === "Band" ? "Thank you. We'll write to you when the band is ready." : "Thank you. We'll send your code there.") : said.error;
+    } catch {}
+    answer.dataset.good = good;
+    answer.textContent = words;
+    send.disabled = false;
+    if (good) for (const field of ["name", "contact"]) form.elements[field].value = "";
+  });
 }

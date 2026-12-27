@@ -49,7 +49,7 @@ header .button { background: var(--button); color: var(--mark); box-shadow: inse
 .stage { display: grid; justify-items: center; gap: 6px; text-align: center; }
 .band { position: relative; border: 0; background: none; padding: 0; width: min(100%, 30rem); aspect-ratio: 1; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
 .band canvas { width: 100%; height: 100%; }
-.said { min-height: 9.5rem; max-width: 27rem; }
+.said { min-height: 8.4rem; max-width: 27rem; }
 .words { font-size: clamp(1.4rem, 2.3vw, 1.8rem); font-weight: 660; font-stretch: 92%; line-height: 1.22; }
 .note { margin-top: .5rem; }
 
@@ -83,6 +83,43 @@ td:first-child { font-size: 1.24rem; font-weight: 620; font-stretch: 94%; line-h
 .limits li { font-size: clamp(1.2rem, 2vw, 1.5rem); font-weight: 560; line-height: 1.3; padding: .8rem 0; border-bottom: 1.5px dashed rgb(246 168 43 / .5); }
 .limits p + p { margin-top: .7rem; }
 .limits figure.phone img { border-color: var(--cotton); }
+
+/* Prices, on cloth labels as a shopkeeper pins them to the bale */
+.prices { background: var(--weave), var(--marigold); }
+.prices h2 { color: var(--ink); }
+.tags { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(20px, 2.6vw, 36px); margin-top: clamp(56px, 6vw, 84px); max-width: 76rem; }
+.tag { position: relative; display: flex; flex-direction: column; gap: .8rem; background: var(--cotton); border-radius: 26px; padding: 4.2rem clamp(22px, 2.4vw, 34px) clamp(24px, 2.4vw, 34px); outline: 2px dashed var(--madder); outline-offset: -10px; }
+.tag::before { content: ""; position: absolute; top: 24px; left: 50%; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: var(--marigold); box-shadow: inset 0 2px 3px rgb(43 11 24 / .4), 0 0 0 4px var(--madder); }
+.tag::after { content: ""; position: absolute; bottom: calc(100% - 34px); left: 50%; width: 3px; height: 72px; margin-left: -1.5px; background: var(--madder); border-radius: 2px; }
+.tag h3 { font: 400 2rem/1 Rozha, Georgia, serif; color: var(--madder); }
+.price b { display: block; font: 400 clamp(2.5rem, 3.9vw, 3.5rem)/1.05 Rozha, Georgia, serif; white-space: nowrap; }
+.tag ul { list-style: none; padding: 0; }
+.tag li { padding: .5rem 0; border-top: 1px solid rgb(140 28 59 / .28); line-height: 1.35; }
+.tag .button { margin-top: auto; text-align: center; padding-inline: 1rem; }
+
+.ask { max-width: 76rem; margin-top: clamp(28px, 3.4vw, 48px); background: var(--weave), var(--madder); color: var(--cotton); border-radius: 26px; padding: clamp(28px, 4.2vw, 60px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 28px clamp(28px, 5vw, 80px); scroll-margin-top: 20px; }
+.ask h3 { font: 400 clamp(2rem, 3.6vw, 2.8rem)/1.05 Rozha, Georgia, serif; }
+.ask h3 ~ p { margin-top: .9rem; max-width: 36ch; }
+.fields { display: grid; gap: 18px; justify-items: start; }
+fieldset { border: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+legend { padding: 0; margin-bottom: .4rem; font-weight: 600; }
+fieldset label { cursor: pointer; border: 2px solid var(--cotton); border-radius: 999px; padding: .55rem 1.3rem; font-weight: 600; }
+fieldset input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+fieldset label:has(:checked) { background: var(--marigold); border-color: var(--marigold); color: var(--ink); }
+fieldset label:has(:focus-visible) { outline: 3px solid var(--cotton); outline-offset: 3px; }
+.field { display: block; width: 100%; font-weight: 600; }
+.field input { display: block; width: 100%; margin-top: .35rem; font: inherit; font-weight: 450; color: var(--ink); background: var(--cotton); border: 0; border-radius: 14px; padding: .85rem 1.1rem; }
+.field input::placeholder { color: rgb(43 11 24 / .62); }
+.trap { position: absolute; left: -9999px; }
+.ask .button { background: var(--marigold); color: var(--ink); box-shadow: inset 0 0 0 4px var(--marigold), inset 0 0 0 5.5px rgb(43 11 24 / .45); }
+.button { border: 0; font-family: inherit; cursor: pointer; }
+.button:disabled { opacity: .6; cursor: wait; }
+.answer { font-weight: 620; }
+.answer:empty { display: none; }
+.answer[data-good="true"] { background: var(--pista); color: var(--leaf); border-radius: 14px; padding: .7rem 1.1rem; }
+.answer[data-good="false"] { background: var(--cotton); color: var(--madder); border-radius: 14px; padding: .7rem 1.1rem; }
+.ask > .fine { grid-column: 1 / -1; }
+.hold { font: inherit; color: inherit; background: none; border: 0; padding: .3rem .2rem; text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
 
 /* The way a word travels, tied together by one thread */
 .route { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; margin: clamp(32px, 5vw, 60px) 0 32px; position: relative; }
@@ -121,7 +158,8 @@ dd { margin: .2rem 0 0; }
   .band { width: min(82vw, 21rem); }
   .steps li { grid-template-columns: minmax(2.8rem, 4rem) minmax(0, 1fr); }
   .steps figure { grid-column: 1 / -1; margin-top: 32px; }
-  .limits { grid-template-columns: minmax(0, 1fr); }
+  .limits, .tags, .ask { grid-template-columns: minmax(0, 1fr); }
+  .tags { gap: 58px; max-width: 30rem; }
   .route { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .route::before { top: 14px; bottom: 30%; left: 12.5px; right: auto; border-top: 0; border-left: 3px dashed var(--madder); }
   .route > div { padding: 0 0 26px 48px; }
