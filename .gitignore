@@ -38,3 +38,5 @@ laptop/munchi/relay.txt
 laptop/build/
 laptop/dist/
 Munchi-Setup.exe
+site/dist/
+site/.wrangler/
