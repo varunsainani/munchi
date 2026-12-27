@@ -145,6 +145,10 @@ class Context:
         return self._runner.windows_now()
 
     @property
+    def somebody_speaks(self) -> bool:
+        return self._runner.somebody_speaks
+
+    @property
     def said(self) -> str:
         """The words of this command as they were heard."""
         return self._job.words
@@ -223,6 +227,7 @@ class Runner:
         self.step_numbers = itertools.count(1)
         self.jobs: dict[int, Job] = {}
         self.last_player = ""
+        self.somebody_speaks = False  # a message about to be sent waits until this is over
         self.recent = Recent()
         self._job_ids = itertools.count(1)
         self._changed = asyncio.Condition()

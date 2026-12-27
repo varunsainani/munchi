@@ -65,7 +65,7 @@ def app(munchi):  # noqa: F811
     made = Munchi.__new__(Munchi)
     made.settings, made.runner, made.ear, made.live = munchi.settings, munchi, Ear(), Live()
     made.listening = made.staying = False
-    made._turns = None
+    made._turns, made._speech, made._stopped_at = None, 0, -60.0
     made._jobs, made._sound, made._loud = set(), asyncio.Lock(), None
     made.link, made.show = SimpleNamespace(connected=True, via="USB"), lambda event: None
     made.emit = munchi.emit
@@ -208,3 +208,33 @@ async def test_a_lone_unclear_word_does_nothing(app, words, done):
     await app.on_request(words, [("1", "answer", {"words": "hello"})])
     await asyncio.sleep(0.05)
     assert bool(last(app, "result")) is done
+
+
+@pytest.mark.parametrize("words", ["Stop.", "no, don't send it", "wait wait", "Cancel that", "Stop stop stop"])
+async def test_stop_is_understood_on_the_laptop_itself(app, words):
+    """The live voice service once took "Stop" for chatting, and the message went out."""
+    await app.on_message({"t": "listen", "mode": "stay"})
+    gate = asyncio.Event()
+    job = app.runner.begin_calls("something long", [("answer", {"words": "x"})])
+    job.task.cancel()
+    app.runner.jobs[job.id] = job
+    job.task = asyncio.create_task(gate.wait())
+    app.ear.reads = [words]
+    await speak(app, *QUIET * 12, *VOICE * 5, *QUIET * 5)
+    await until(lambda: job.task.done())
+    assert job.task.cancelled() and not sentences(app), "stopped before the sentence was even sent on"
+
+
+async def test_the_count_stands_still_while_somebody_speaks(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    assert not app.runner.somebody_speaks
+    await speak(app, *QUIET * 12, *VOICE * 3)
+    assert app.runner.somebody_speaks
+
+
+async def test_stop_that_was_taken_for_chatting_still_stops(app):
+    await app.on_message({"t": "listen", "mode": "stay"})
+    job = app.runner.begin_calls("something long", [("answer", {"words": "x"})])
+    app.on_unasked("Stop.")
+    await until(lambda: job.task.done())
+    app.on_unasked("yes the exam was hard")

@@ -217,3 +217,13 @@ def test_these_sentences_are_over(words):
     from munchi.rules import unfinished
 
     assert not unfinished(words)
+
+
+@pytest.mark.parametrize("words,back", [
+    ("Stop", True), ("Stop!", True), ("no don't send it", True), ("wait", True), ("wrong person", True), ("cancel it please", True), ("Oh no, stop, stop!", True),
+    ("stop the music", False), ("close it", False), ("send it", False), ("yes", False), ("don't worry about it", False),
+])
+def test_keep_back(words, back):
+    from munchi.rules import keep_back
+
+    assert keep_back(words) is back

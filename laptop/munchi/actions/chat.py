@@ -55,11 +55,13 @@ def _alike(one: str, other: str) -> bool:
 
 
 async def last_moment(ctx, name: str) -> None:
-    """The user can still say stop. Then this is cancelled."""
+    """The user can still say stop. Then this is cancelled. While somebody speaks, the count stands still."""
     seconds = min(max(int(float(ctx.settings.get("SEND_DELAY", "4") or 4)), 0), 15)
     for left in range(seconds, 0, -1):
         ctx.note(f"Sending to {name} in {left}. Say “stop” to keep it back")
         await ctx.sleep(1)
+        while ctx.somebody_speaks:
+            await ctx.sleep(0.1)
 
 
 async def _write_and_send(ctx, wid: int, app: str, name: str, message: str) -> None:
@@ -190,16 +192,14 @@ async def gmail(ctx, to: str, message: str, subject: str, profile: str = "") -> 
             now = next((w for w in ctx.desktop.windows() if w.id == window.id), window)
             items, words = await asyncio.to_thread(screen.look, now.pid, now.title, ctx.desktop.size())
             send = next((i for i in items if re.match(r"Send\b(?! options)", i.name) and i.kind == "button"), None)
-            if send:
+            everything = " ".join([words, *(f"{i.name} {i.value}" for i in items)]).lower()
+            if send and address.lower() in everything:  # the address appears a moment after the button
                 break
             if re.search(r"\b(?:sign in|choose an account)\b", words, re.I):
                 raise Failed("Gmail isn't signed in in that Chrome profile.")
             await ctx.sleep(0.35)
-        if not send:
-            raise Failed("Gmail didn't get ready, so I sent nothing.")
-        everything = " ".join([words, *(f"{i.name} {i.value}" for i in items)])
-        if address.lower() not in everything.lower() and name.lower() not in everything.lower():
-            raise Failed(f"Gmail didn't take the address {address}, so I sent nothing.")
+        else:
+            raise Failed(f"Gmail didn't take the address {address}, so I sent nothing." if send else "Gmail didn't get ready, so I sent nothing.")
     ctx.card("email", name, message, "sending", subject)
     try:
         await last_moment(ctx, name)

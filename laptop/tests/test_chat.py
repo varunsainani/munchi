@@ -215,3 +215,17 @@ async def test_stop_keeps_the_mail_back(mail):
     mail.begin("stop")
     await job
     assert not mail.pressed
+
+
+async def test_nothing_is_sent_while_somebody_is_speaking(slack):
+    slack.settings.values["SEND_DELAY"] = "2"
+    slack.somebody_speaks = True
+    job = slack.do("tell Nadia I am late", to("Nadia"))
+    await until(lambda: any("Sending to" in e.get("text", "") for e in slack.events))
+    import asyncio
+
+    await asyncio.sleep(0.2)
+    assert not slack.desk.sent
+    slack.somebody_speaks = False
+    await job
+    assert len(slack.desk.sent) == 1

@@ -24,10 +24,10 @@ from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
 from .desktop import Desktop, launch, run
 from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
 from .link import Link
-from .live import LiveEar, Turns
+from .live import ANSWER_SECONDS, LiveEar, Turns
 from .online_ears import OnlineEars
 from .profiles import profiles
-from .rules import only_a_scrap, patience, tidy
+from .rules import keep_back, only_a_scrap, patience, tidy
 from .runner import STOP_WORDS, TRY_AGAIN, Runner
 from .store import Store
 
@@ -58,6 +58,7 @@ class Munchi:
         self.staying = False  # listening until the user ends it, not just for one command
         self.live: LiveEar | None = None
         self._turns: Turns | None = None
+        self._speech, self._stopped_at = 0, -60.0
         self._quiet = Quiet()
         self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
@@ -71,7 +72,7 @@ class Munchi:
         self._awake = await asyncio.to_thread(stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
-        self.live = LiveEar(self.settings, spoken, self.on_request, self.on_live_words, self.on_live_lost, lambda: self.runner.situation("it"))
+        self.live = LiveEar(self.settings, spoken, self.on_request, self.on_live_words, self.on_live_lost, self.on_unasked, lambda: self.runner.situation("it"))
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
@@ -175,12 +176,28 @@ class Munchi:
             usual = min(max(float(self.settings.get("LISTEN_PATIENCE", "1.5")), 0.4), 4)
         except ValueError:
             usual = 1.5
+        if keep_back(words):
+            self._keep_back()
         return patience(words, usual, answering=self.runner.asking)
+
+    def _keep_back(self) -> bool:
+        """The laptop has read "stop" itself. That can't wait for an answer from the internet."""
+        if self.runner.busy and self.runner.stop():
+            log.info("stopped by voice")
+            self._stopped_at = time.monotonic()
+        return time.monotonic() - self._stopped_at < 5
+
+    def on_unasked(self, words: str) -> None:
+        """The voice service took these words for chatting. For "stop" that would be a mistake."""
+        if keep_back(words):
+            self._keep_back()
 
     def _hear_on(self, pcm: bytes) -> None:
         self._turns.take(pcm)
 
     def _sentence_begins(self) -> None:
+        self.runner.somebody_speaks = True
+        self._speech += 1
         self._background(self._hush())
         self.ear.start(live_words=not self.live.running)
         if self.live.running:
@@ -191,7 +208,13 @@ class Munchi:
         if self.live.running:
             self.live.feed(pcm)
 
+    async def _speech_over(self, number: int) -> None:
+        await asyncio.sleep(ANSWER_SECONDS)  # by then its answer is there
+        if number == self._speech:
+            self.runner.somebody_speaks = False
+
     def _sentence_ends(self) -> None:
+        self._background(self._speech_over(self._speech))
         self._background(self._unhush())
         if self.live.running:
             self.live.end()
@@ -225,6 +248,8 @@ class Munchi:
         if REST_WORDS.fullmatch(said) or [name for _, name, _ in calls] == ["rest"]:
             self._stop_listening()
             self.emit({"t": "state", "s": "idle"})
+            return
+        if keep_back(words) and self._keep_back():
             return
         if said in STOP_WORDS or said in TRY_AGAIN:
             self.runner.begin(words)
@@ -260,7 +285,7 @@ class Munchi:
     def _stop_listening(self) -> None:
         self.listening = False
         if self.staying:
-            self.staying, self._turns = False, None
+            self.staying, self._turns, self.runner.somebody_speaks = False, None, False
             self._background(self.live.stop())
         self.ear.cancel()
         self._background(self._unhush())

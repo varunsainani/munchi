@@ -144,9 +144,9 @@ class LiveEar:
     """One long conversation. `act` gets each request, `heard` the words while they are spoken, `lost` the reason if it ends by itself."""
 
     def __init__(self, settings: Settings, words: list[str], act: Callable[[str, list[Call]], Awaitable[None]],
-                 heard: Callable[[str], None], lost: Callable[[str], None], situation: Callable[[], str] = lambda: "", address: str = ADDRESS):
+                 heard: Callable[[str], None], lost: Callable[[str], None], unasked: Callable[[str], None] = lambda words: None, situation: Callable[[], str] = lambda: "", address: str = ADDRESS):
         self.settings, self.words, self.address = settings, list(dict.fromkeys(words))[:150], address
-        self.act, self.heard, self.lost, self.situation = act, heard, lost, situation
+        self.act, self.heard, self.lost, self.unasked, self.situation = act, heard, lost, unasked, situation
         self.ready = False
         self._rest_until = 0.0
         self._task: asyncio.Task | None = None
@@ -303,6 +303,7 @@ class LiveEar:
                 self._later(0.05)
             elif self._words.strip():
                 log.info("not for me: %s words", len(self._words.split()))
+                self.unasked(self._words.strip())
                 self._new_turn()
                 self.heard("")
         return "goAway" in message
