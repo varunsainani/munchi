@@ -61,10 +61,10 @@ class VoicePrint:
         self._model = sherpa.SpeakerEmbeddingExtractor(
             sherpa.SpeakerEmbeddingExtractorConfig(model=str(MODELS_DIR / SPEAKER), num_threads=2))
         self.vector: np.ndarray | None = None
-        self.limit = 0.5
+        self.limit, self.clear = 0.5, 0.7
         if self.vector_path.exists():
             saved = np.load(self.vector_path)
-            self.vector, self.limit = saved["vector"], float(saved["limit"])
+            self.vector, self.limit, self.clear = saved["vector"], float(saved["limit"]), float(saved["clear"])
 
     @property
     def ready(self) -> bool:
@@ -85,9 +85,14 @@ class VoicePrint:
         mean = vectors.mean(axis=0)
         mean /= np.linalg.norm(mean)
         # How far the owner drifts from their own average decides how strict to be.
-        self.vector, self.limit = mean, float(np.clip((vectors @ mean).min() - 0.22, 0.38, 0.55))
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        np.savez(self.vector_path, vector=self.vector, limit=self.limit)
+        # Each clip is judged against the others only, the way a new command will be.
+        others = [(vectors.sum(axis=0) - v) / np.linalg.norm(vectors.sum(axis=0) - v) for v in vectors]
+        own = np.array([v @ other for v, other in zip(vectors, others)])
+        self.vector = mean
+        self.limit = float(np.clip(own.min() - 0.2, 0.38, 0.55))
+        self.clear = float(np.clip(np.median(own) - 0.08, self.limit + 0.05, 0.8))
+        self.vector_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(self.vector_path, vector=self.vector, limit=self.limit, clear=self.clear)
         with wave.open(str(self.sample_path), "wb") as out:
             out.setparams((1, 2, RATE, 0, "NONE", ""))
             out.writeframes((np.concatenate(clips) * 32767).clip(-32768, 32767).astype("<i2").tobytes())
@@ -171,7 +176,7 @@ class Ear:
         """Reads what was said so far, again and again, so words appear while speaking."""
         loop, last, size = asyncio.get_running_loop(), "", 0
         while True:
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.45)
             audio = np.concatenate(self._raw) if self._raw else np.empty(0, np.float32)
             if len(audio) - size < RATE // 2 or not loud_enough(audio):
                 continue
@@ -206,16 +211,20 @@ class Ear:
         if not loud_enough(raw):
             self.cancel()
             return Heard("", True, 0, raw)
+        jobs, rest = self._cleaning, self._waiting
+        score = await loop.run_in_executor(None, self.voice.score, raw)
         best = raw
-        if self._cleaner:
-            rest = np.concatenate([self._waiting, np.zeros(RATE // 10, np.float32)])
-            self._cleaning.append(loop.run_in_executor(self._clean, self._scrub, rest, True))
-            await asyncio.gather(*self._cleaning)
+        if self._cleaner and score < self.voice.clear:
+            # Other voices may be mixed in, so it is worth waiting for the cleaned recording.
+            last = loop.run_in_executor(self._clean, self._scrub, np.concatenate([rest, np.zeros(RATE // 10, np.float32)]), True)
+            await asyncio.gather(*jobs, last)
             cleaned = np.concatenate(self._cleaned)
+            self._raw = []  # the cleaner has already been reset
             if loud_enough(cleaned):
-                best = cleaned
-        self._raw, self._cleaned, self._cleaning, self._waiting = [], [], [], np.empty(0, np.float32)
-        score = await loop.run_in_executor(self._clean, self.voice.score, best)
+                cleaned_score = await loop.run_in_executor(None, self.voice.score, cleaned)
+                if cleaned_score > score:
+                    best, score = cleaned, cleaned_score
+        self.cancel()
         if self.voice.ready and score < self.voice.limit:
             log.info("not the owner: %.2f under %.2f", score, self.voice.limit)
             return Heard("", False, score, best)
