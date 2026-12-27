@@ -13,8 +13,10 @@ from munchi import secure
 
 
 class Phone:
-    def __init__(self, key: bytes, base: str):
+    def __init__(self, key: bytes, base: str, relayed: bool = False):
         self.key = key
+        self.relayed = relayed
+        self.ready = asyncio.Event()
         self.url = f"{base}/r/{secure.room_for(key)}?role=phone"
         self.inbox: list[dict] = []
         self.new = asyncio.Event()
@@ -22,9 +24,16 @@ class Phone:
         self.session = None
 
     async def __aenter__(self):
-        self.socket = await connect(self.url, open_timeout=5)
+        for left in (2, 1, 0):  # bad Wi-Fi happens, and the real app tries again too
+            try:
+                self.socket = await connect(self.url, open_timeout=5)
+                break
+            except TimeoutError:
+                if not left:
+                    raise
         self.reader = asyncio.create_task(self._read())
-        await self.greet()
+        if not self.relayed:  # the relay says when to greet
+            await self.greet()
         return self
 
     async def __aexit__(self, *_):
@@ -45,6 +54,7 @@ class Phone:
                 other = secure.read_hello(self.key, frame, secure.LAPTOP)
                 self.session = secure.Session(self.key, self.nonce, other, secure.PHONE)
                 await self.say({"t": "hi", "device": "Test phone", "now": time.time() * 1000})
+                self.ready.set()
                 continue
             _, body = self.session.open(frame)
             self.inbox.append(json.loads(body))

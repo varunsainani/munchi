@@ -129,7 +129,11 @@ class Link(private val scope: CoroutineScope) {
             webSocket.send(Secure.hello(key, Secure.PHONE, nonce).toByteString())
         }
 
-        override fun onOpen(webSocket: WebSocket, response: Response) = greet(webSocket)
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            // The relay says when the laptop is there, and that is the moment to greet it.
+            // Greeting twice would start two sessions and lose what was sent in between.
+            if (path == "USB") greet(webSocket)
+        }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             val peer = runCatching { JSONObject(text).optString("peer") }.getOrNull()

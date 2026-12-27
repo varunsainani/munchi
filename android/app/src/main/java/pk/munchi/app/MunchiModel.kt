@@ -69,6 +69,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var resting: Job? = null
+    private var unheard: Job? = null // running until the laptop confirms it is listening
     private var voice: TextToSpeech? = null
     private var voiceReady = false
     private val mic = Mic(
@@ -152,6 +153,11 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         }
         ListeningService.start(app)
         micOn = true
+        unheard?.cancel()
+        unheard = viewModelScope.launch {
+            delay(5000)
+            dropCommand("That didn't reach your laptop. Tap and say it again.")
+        }
         buzz(1)
         if (!asked) {
             clear()
@@ -188,6 +194,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
         JSONObject().put("t", kind).put("id", UUID.randomUUID().toString()).put("ts", System.currentTimeMillis())
 
     private fun stopMic() {
+        unheard?.cancel()
         mic.stop()
         micOn = false
         level = 0f
@@ -294,6 +301,7 @@ class MunchiModel(application: Application) : AndroidViewModel(application) {
     private fun state(name: String, heard: String) {
         if (name != "listening" && micOn) stopMic() // the laptop noticed that you finished
         if (heard.isNotEmpty()) words = heard
+        if (name == "listening") unheard?.cancel()
         when (name) {
             "listening" -> if (mood != Mood.Asking) mood = Mood.Listening
             "thinking" -> if (mood != Mood.Asking) { resting?.cancel(); mood = Mood.Thinking }

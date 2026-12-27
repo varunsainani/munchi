@@ -82,7 +82,7 @@ class Link:
         while True:
             try:
                 url = f"{self.relay_url}/r/{self.room}?role=laptop"
-                async with connect(url, max_size=MAX_FRAME, ping_interval=20, ping_timeout=15, open_timeout=10) as socket:
+                async with connect(url, max_size=MAX_FRAME, ping_interval=8, ping_timeout=8, open_timeout=8) as socket:
                     log.info("relay connected")
                     self.relay_online, wait = True, 1
                     await self._listen(socket, "internet")
@@ -90,7 +90,7 @@ class Link:
                 log.warning("relay unavailable: %s", error)
             self.relay_online = False
             await asyncio.sleep(wait)
-            wait = min(wait * 2, 15)
+            wait = min(wait * 2, 5)
 
     # One connection
 
