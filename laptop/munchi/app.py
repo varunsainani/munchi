@@ -371,3 +371,22 @@ class Munchi:
             if abs(at[0] - start[0]) + abs(at[1] - start[1]) > MOUSE_NUDGE:
                 self.runner.stop("You moved the mouse, so I stopped", only_screen=True)
                 start = None
+
+
+class Quiet:
+    """Notices when the user has finished, in case they forget the second tap."""
+
+    def __init__(self):
+        self.peak, self.floor, self.seconds = 0.0, 1.0, 0.0
+        self._spoke = 0.0
+
+    def add(self, audio: np.ndarray) -> None:
+        if not len(audio):
+            return
+        level, length = float(np.sqrt((audio**2).mean())), len(audio) / 16000
+        self.peak, self.floor = max(self.peak * 0.995, level), min(self.floor * 1.01, max(level, 1e-4))
+        if level > max(0.008, self.floor * 3, self.peak * 0.22):
+            self._spoke += length
+            self.seconds = 0.0
+        elif self._spoke > 0.3:
+            self.seconds += length
