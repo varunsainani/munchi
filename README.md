@@ -47,11 +47,24 @@ Pages open as tabs in one Chrome window of its own, and your windows are left al
 
 ## Windows
 
-Run `Munchi-Setup.exe`. It needs no administrator. Munchi's window then shows three things to do once: paste a free Google key, scan the code with the phone, and choose the Chrome profile it should use. Afterwards it lives next to the clock.
+Run `Munchi-Setup.exe`. It needs no administrator. Munchi's window then shows three things to do once: paste an invite code (or a free Google key of your own), scan the code with the phone, and choose the Chrome profile it should use. Afterwards it lives next to the clock.
 
 GitHub builds the installer (`.github/workflows/installer.yml`), installs it on a real Windows computer, starts it like a new user would and speaks to it like a phone. `.github/workflows/windows.yml` runs every test there and works on the real desktop: Notepad, Chrome, tabs, theme, the bar.
 
 Not there yet on Windows: the accent colour, the night light and `munchi mic`.
+
+## Invite codes
+
+Friends don't need a Google key. They get a code, and their Munchi reaches Google through the relay, which adds a key that only the server knows (the secret `FRIENDS_GEMINI_KEY`). The key is in no app and in no answer. What goes to Google passes through the server and is not stored there.
+
+```bash
+munchi invite "Zohaib"           # make a code, shown once
+munchi invite list               # who has one
+munchi invite remove "Zohaib"    # take it back
+munchi key code                  # on Ubuntu: use a code instead of a key
+```
+
+Only a fingerprint of each code is kept. `cd relay && npm test` runs the server against a pretend Google.
 
 ## Set it up on Ubuntu
 

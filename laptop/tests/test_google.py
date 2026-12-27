@@ -72,6 +72,7 @@ def office(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(invites, "to_server", lambda now: sent.append(dict(now)))
+    monkeypatch.setattr(invites, "spread", lambda code, works: True)
     return sent
 
 
@@ -104,3 +105,13 @@ def test_a_code_the_server_did_not_take_is_not_kept(tmp_path, monkeypatch):
 def test_codes_have_no_letters_that_look_alike():
     codes = {invites.new_code() for _ in range(300)}
     assert len(codes) == 300 and all(google.CODE.fullmatch(c) and not set(c.removeprefix("MUNCHI")) & set("01OIL") for c in codes)
+
+
+def test_waits_until_the_code_works_everywhere(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "load", lambda: Settings(GUEST, []))
+    monkeypatch.setattr(invites.time, "sleep", lambda _: None)
+    answers = iter(["no", "", "no", *[""] * 20])
+    asked = []
+    monkeypatch.setattr(google, "code_problem", lambda settings, code: (asked.append(code) or next(answers), ""))
+    assert invites.spread(CODE, works=True) and len(asked) == 3 + 8
