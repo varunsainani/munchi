@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The key that signs the app for other people lives outside the project. Without it, only the test build can be made.
+val signing = Properties().apply {
+    val file = file(System.getenv("MUNCHI_SIGNING") ?: "${System.getProperty("user.home")}/.config/munchi/android-signing/signing.properties")
+    if (file.exists()) file.inputStream().use(::load)
 }
 
 android {
@@ -12,14 +20,22 @@ android {
         applicationId = "pk.munchi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
+    signingConfigs {
+        if (signing.isNotEmpty()) create("munchi") {
+            storeFile = file(signing.getProperty("store"))
+            storePassword = signing.getProperty("password")
+            keyAlias = "munchi"
+            keyPassword = signing.getProperty("password")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("munchi")
         }
     }
     compileOptions {
