@@ -2,9 +2,12 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 
-const KEY = "secret-key-that-must-never-be-seen", CODE = "MUNCHI-TEST-2222", PORT = 8791;
+const KEY = "secret-key-that-must-never-be-seen", CODE = "MUNCHI-TEST-2222", PORT = 8791, OWNER = "only-the-owner-has-this";
 const seen = [];
 const server = createServer((request, response) => {
   let body = "";
@@ -20,8 +23,9 @@ sockets.on("connection", (socket, request) => {
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 
+const store = mkdtempSync(join(tmpdir(), "munchi-relay-"));
 const invites = JSON.stringify({ [createHash("sha256").update(CODE).digest("hex")]: "Test guest" });
-const worker = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--var", `GOOGLE:http://127.0.0.1:${server.address().port}`, `FRIENDS_GEMINI_KEY:${KEY}`, `INVITES:${invites}`], { stdio: ["ignore", "pipe", "pipe"], detached: true });
+const worker = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--var", `GOOGLE:http://127.0.0.1:${server.address().port}`, `FRIENDS_GEMINI_KEY:${KEY}`, `INVITES:${invites}`, `OWNER_KEY:${OWNER}`, "--persist-to", store], { stdio: ["ignore", "pipe", "pipe"], detached: true });
 let log = "";
 for (const out of [worker.stdout, worker.stderr]) out.on("data", (d) => (log += d));
 const at = `http://127.0.0.1:${PORT}`;
@@ -68,9 +72,28 @@ check("live voice goes both ways", heard[0] === "google heard hello" && heard[1]
 check("live voice uses the hidden key", seen.at(-1).key === KEY && !seen.at(-1).auth && !seen.at(-1).path.includes("key"));
 check("live voice needs a code", (await live("MUNCHI-AAAA-BBBB")) === 401);
 check("the relay for phones still works", (await fetch(`${at}/r/${"a".repeat(32)}?role=phone`)).status === 426);
+
+// People who ask for a code on the website
+const wish = (more, from) => fetch(`${at}/codes/ask`, { method: "POST", headers: from ? { "CF-Connecting-IP": from } : {}, body: typeof more === "string" ? more : JSON.stringify({ name: "Sara", contact: "sara@example.com", plan: "Basic", ...more }) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+const list = (key = OWNER, more = "", method = "GET") => fetch(`${at}/codes/asked${more}`, { method, headers: key ? { Authorization: `Bearer ${key}` } : {} });
+check("someone can ask for a code", (await wish()).status === 200);
+for (const [name, more] of [["no name", { name: " " }], ["no way to answer", { contact: "call me" }], ["a made-up plan", { plan: "Gold" }], ["a name that is a list", { name: ["x"] }], ["broken words", "{"], ["nothing", "null"], ["a very long text", "x".repeat(3000)]])
+  check(`${name} is refused`, [400, 413].includes((await wish(more, "10.0.0.2")).status));
+check("a program that fills in everything is not kept", (await wish({ website: "http://x", contact: "bot@example.com" }, "10.0.0.2")).status === 200);
+check("a phone number works, and hidden signs are taken out", (await wish({ name: "Ali\u001b[2J\nKhan", contact: "+92 300 0000000", plan: "Plus" }, "10.0.0.3")).status === 200);
+check("asking again changes the plan", (await wish({ contact: "SARA@example.com", plan: "Plus" }, "10.0.0.3")).status === 200);
+check("the list needs the owner's key", (await list("")).status === 401 && (await list("wrong")).status === 401 && (await list(CODE)).status === 401);
+const people = await (await list()).json();
+check("the owner sees both, each once", people.length === 2 && people.every((p) => p.plan === "Plus") && people.map((p) => p.name).sort().join() === "Ali [2J Khan,Sara", JSON.stringify(people));
+check("nobody else can remove one", (await list("wrong", `/${people[0].id}`, "DELETE")).status === 401);
+check("an answered one is forgotten", (await list(OWNER, `/${people[0].id}`, "DELETE")).status === 200 && (await list(OWNER, `/${people[0].id}`, "DELETE")).status === 404 && (await (await list()).json()).length === 1);
+const many = [];
+for (let i = 0; i < 6; i++) many.push((await wish({ contact: `n${i}@example.com` }, "10.0.0.9")).status);
+check("six in an hour from one place are too many", many.join() === "200,200,200,200,200,429", many.join());
 check("the key was never seen outside", !all.join(" ").includes(KEY));
 
 process.kill(-worker.pid);
+rmSync(store, { recursive: true, force: true });
 server.close();
 console.log(wrong ? `\n${wrong} wrong\n${log.slice(-1500)}` : "\nall fine");
 process.exit(wrong ? 1 : 0);
