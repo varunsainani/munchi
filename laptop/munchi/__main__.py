@@ -246,8 +246,17 @@ def guard() -> None:
         time.sleep(0.3 if time.monotonic() - began > 10 else 3)
 
 
+def no_crash_files() -> None:
+    """A crash report would hold a copy of the memory, with the keys in it, and Ubuntu offers to send those away."""
+    import ctypes
+
+    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+
+
 def run(settings, with_bar: bool, one: str = "") -> None:
     import os
+
+    no_crash_files()
 
     if not one and not os.environ.get("MUNCHI_GUARDED"):
         return guard()
