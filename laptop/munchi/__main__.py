@@ -118,12 +118,35 @@ def key_problem(name: str, value: str) -> str:
     return "" if code == 200 else f"The service answered with code {code}. Try again in a moment."
 
 
+def whatsapp_problem(token: str, phone_id: str) -> tuple[str, str]:
+    """Asks Meta which number this is, so a mixed-up ID is noticed now and not in front of people."""
+    import httpx
+
+    from .actions.messages import GRAPH
+
+    if not phone_id.isdigit():
+        return "The Phone number ID is only digits. It is on the API Setup page, under the From number. It is not the phone number itself.", ""
+    try:
+        reply = httpx.get(f"{GRAPH}/{phone_id}", params={"fields": "display_phone_number,verified_name"},
+                          headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        data = reply.json()
+    except (httpx.HTTPError, ValueError):
+        return "I couldn't reach Meta to check it. Try again in a moment.", ""
+    if reply.status_code == 200 and data.get("display_phone_number"):
+        return "", f"Meta says this is {data['display_phone_number']} ({data.get('verified_name', 'no name')}). It stays on this laptop."
+    code = data.get("error", {}).get("code")
+    if code == 190:
+        return "Meta refused the token. It may have expired, or part of it is missing. Copy it again.", ""
+    return f"Meta doesn't accept that pair (code {code}). Check that the ID is the Phone number ID, not the account ID.", ""
+
+
 def key(words: list[str]) -> None:
     from getpass import getpass
 
     what = (words or [""])[0].lower()
     if what not in KEYS:
         sys.exit("Which one? For example: munchi key gemini   (" + ", ".join(KEYS) + ")")
+    typed_in = {}
     for name, label, hidden in KEYS[what]:
         while True:
             typed = (getpass(f"{label} (it stays hidden while you paste): ") if hidden else input(f"{label}: ")).strip()
@@ -134,8 +157,15 @@ def key(words: list[str]) -> None:
             if not problem:
                 break
             print(problem)
+        typed_in[name] = typed
+    note = "It stays on this laptop."
+    if what == "whatsapp":
+        problem, note = whatsapp_problem(typed_in["WHATSAPP_TOKEN"], typed_in["WHATSAPP_PHONE_ID"])
+        if problem:
+            sys.exit(problem)
+    for name, typed in typed_in.items():
         config.save_value(name, typed)
-    print("Saved. It works, and it stays on this laptop.")
+    print("Saved.", note)
 
 
 def check(settings) -> None:

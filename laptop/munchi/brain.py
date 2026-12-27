@@ -11,6 +11,7 @@ import base64
 import io
 import json
 import logging
+import re
 import time
 import wave
 from datetime import datetime
@@ -82,7 +83,7 @@ class Brain:
                     name = running.pop(task)
                     if task.exception() is None and task.result():
                         log.info("%s answered", name)
-                        return task.result()[:8]
+                        return _no_blind_messages(task.result()[:8])
                     if task.exception() and not isinstance(task.exception(), BrainDown):
                         raise task.exception()
                     log.warning("%s: %s", name, task.exception() or "no usable answer")
@@ -92,11 +93,11 @@ class Brain:
         raise Failed("My brain isn't answering right now. Say “try again”, or use a simpler command.")
 
     def _brains(self) -> list:
-        """In the order they are tried. The quickest goes first, and gets a second chance."""
+        """In the order they are tried. The best one gets two chances before the less careful spare."""
         gemini = [m.strip() for m in self.settings.get("GEMINI_MODELS", MODELS).split(",") if m.strip()]
         found = [(model, partial(self._gemini, model)) for model in gemini] if self.settings.has("GEMINI_API_KEY") else []
         spare = [("Groq", self._groq)] if self.settings.has("GROQ_API_KEY") else []
-        return [*found[:1], *spare, *found[:1], *found[1:]]
+        return [*found[:1], *found[:1], *spare, *found[1:]]
 
     async def _post(self, url: str, headers: dict, body: dict) -> dict:
         try:
@@ -138,6 +139,21 @@ class Brain:
         except (KeyError, IndexError, ValueError) as error:
             raise BrainDown("sent something unreadable") from error
         return calls
+
+
+UNKNOWN_THING = re.compile(
+    r"^(?:here is |here's )?(?:the|my|our|his|her|their|your|that|this)\s+(?:[\w'-]+\s+){0,3}"
+    r"(?:password|passcode|pin|code|number|address|link|location|file|document|photo|picture|video|cv|resume|details|account)\W*$", re.I)
+
+
+def _no_blind_messages(calls: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Stops 'send Rafay the wifi password' from sending just the words 'the wifi password'."""
+    for name, args in calls:
+        message = str(args.get("message", "")).strip()
+        if name in ("send_whatsapp", "send_email") and UNKNOWN_THING.match(message):
+            thing = re.sub(r"^(?:here is |here's )", "", message, flags=re.I).rstrip(".!? ")
+            return [("cannot", {"reason": f"I don't know {thing}, so I didn't send anything. Tell me exactly what to write."})]
+    return calls
 
 
 def _clean(args: dict) -> dict:

@@ -227,7 +227,8 @@ async def test_brain_falls_back_and_reports(munchi, monkeypatch):
     munchi.brain = Brain(munchi.settings)
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     await munchi.begin("what is the capital of France")
-    assert last(munchi, "result")["text"] == "Paris" and len(seen) == 2
+    assert last(munchi, "result")["text"] == "Paris"
+    assert ["google" in host for host in seen] == [True, True, False], "the careful brain gets two chances first"
 
 
 async def test_a_slow_brain_gets_help_and_the_first_answer_wins(munchi, monkeypatch):
@@ -261,6 +262,18 @@ async def test_gemini_answer_is_understood(munchi):
     munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply)))
     await munchi.begin("Ali took chips worth three hundred, put it in my book")
     assert last(munchi, "result")["text"] == "Ali owes you Rs. 300"
+
+
+@pytest.mark.parametrize("message,sent", [
+    ("the wifi password", False), ("Here is my home address.", False), ("your CV", False),
+    ("the wifi password is lion123", True), ("I will send the file tonight", True), ("ok", True),
+])
+async def test_a_message_without_its_content_is_not_sent(munchi, meta, message, sent):
+    reply = {"steps": [{"type": "function_call", "name": "send_whatsapp", "arguments": {"to": "Sara", "message": message}}]}
+    munchi.settings.values |= {"GEMINI_API_KEY": "a"}
+    munchi.brain.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply)))
+    await munchi.begin("pass this along to Sara for me please would you")
+    assert bool(meta.sent) is sent and last(munchi, "result")["ok"] is sent
 
 
 async def test_no_brain_says_what_to_do(munchi):
