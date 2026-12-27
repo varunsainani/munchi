@@ -12,16 +12,16 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from . import __version__
+from . import __version__, host
 from .actions.apps import app_names
 from .actions.core import Failed, check_args
 from .actions.pages import keep_addresses_ready
-from .actions.system import SINK, players, volume_now
+from .actions.system import players, volume_now
 from .actions.web import FINDS
 from .brain import Brain
 from .browser import Browser
 from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
-from .desktop import Desktop, launch, run
+from .desktop import Desktop
 from .hear import ALWAYS_LISTEN_FOR, Ear, to_float
 from .link import Link
 from .live import ANSWER_SECONDS, LiveEar, Turns
@@ -39,7 +39,6 @@ QUIET_SECONDS = 3.0
 MOUSE_NUDGE = 80
 HUSHED = 8
 REST_WORDS = re.compile(r"(?:munchi )?(?:stop listening|go to sleep|that'?s all(?: for now)?|you can (?:rest|sleep)|good ?bye(?: munchi)?|bye(?: bye)?(?: munchi)?)(?: munchi)?", re.I)
-ALARM_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 
 OFTEN_NEEDED = sorted({urlsplit(url).netloc for url in FINDS.values()} | {"api.groq.com", "generativelanguage.googleapis.com", "www.google.com", "i.ytimg.com"})
 
@@ -69,7 +68,7 @@ class Munchi:
         names += [n for p in profiles() for n in (re.sub(r"\.\w+$", "", p.name), p.person, p.full) if n]
         spoken = [*names, *OFTEN_SAID, *await asyncio.to_thread(app_names)]
         self.emit({"t": "state", "s": "starting"})
-        self._awake = await asyncio.to_thread(stay_awake)
+        self._awake = await asyncio.to_thread(host.stay_awake)
         link = asyncio.create_task(self.link.run())
         self.ear = await asyncio.to_thread(Ear, names, self.on_partial, OnlineEars(self.settings, [*names, *ALWAYS_LISTEN_FOR]))
         self.live = LiveEar(self.settings, spoken, self.on_request, self.on_live_words, self.on_live_lost, self.on_unasked, lambda: self.runner.situation("it"))
@@ -307,13 +306,13 @@ class Munchi:
             level, muted = await asyncio.to_thread(volume_now)
             if not muted and level > HUSHED and any(p.playing for p in await asyncio.to_thread(players)):
                 self._loud = level
-                await asyncio.to_thread(run, "wpctl", "set-volume", SINK, f"{HUSHED / 100:.2f}")
+                await asyncio.to_thread(host.set_level, HUSHED)
 
     async def _unhush(self) -> None:
         async with self._sound:
             if self._loud is not None:
                 level, self._loud = self._loud, None
-                await asyncio.to_thread(run, "wpctl", "set-volume", SINK, f"{level / 100:.2f}")
+                await asyncio.to_thread(host.set_level, level)
 
     def _finish(self) -> None:
         if not self.listening:
@@ -343,7 +342,7 @@ class Munchi:
             for alarm in self.store.due_alarms():
                 self.store.drop_alarm(alarm["id"])
                 self.emit({"t": "alarm", "kind": alarm["kind"], "text": alarm["label"]})
-                launch("pw-play", ALARM_SOUND)
+                host.play_sound()
             await asyncio.sleep(0.5)
 
     async def _watch_mouse(self) -> None:
@@ -359,36 +358,3 @@ class Munchi:
             if abs(at[0] - start[0]) + abs(at[1] - start[1]) > MOUSE_NUDGE:
                 self.runner.stop("You moved the mouse, so I stopped", only_screen=True)
                 start = None
-
-
-def stay_awake():
-    """Keeps the screen on while Munchi runs. The returned connection holds the request, so it ends with Munchi."""
-    from gi.repository import Gio, GLib
-
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-        bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Inhibit",
-                      GLib.Variant("(susu)", ("Munchi", 0, "Munchi is listening", 4 | 8)), None, Gio.DBusCallFlags.NONE, 3000)
-        return bus
-    except GLib.Error as error:
-        log.warning("the screen may turn off: %s", error.message)
-        return None
-
-
-class Quiet:
-    """Notices when the user has finished, in case they forget the second tap."""
-
-    def __init__(self):
-        self.peak, self.floor, self.seconds = 0.0, 1.0, 0.0
-        self._spoke = 0.0
-
-    def add(self, audio: np.ndarray) -> None:
-        if not len(audio):
-            return
-        level, length = float(np.sqrt((audio**2).mean())), len(audio) / 16000
-        self.peak, self.floor = max(self.peak * 0.995, level), min(self.floor * 1.01, max(level, 1e-4))
-        if level > max(0.008, self.floor * 3, self.peak * 0.22):
-            self._spoke += length
-            self.seconds = 0.0
-        elif self._spoke > 0.3:
-            self.seconds += length

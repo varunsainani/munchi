@@ -101,14 +101,9 @@ def buttons(pid: int, title: str) -> list[str]:
 
 def picture() -> bytes:
     """The whole screen as a small picture. Empty if it can't be taken."""
-    import os
+    from . import host
 
-    try:
-        return subprocess.run(
-            ["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-i", os.environ.get("DISPLAY", ":0"), "-frames:v", "1", "-vf", "scale=1366:-1", "-q:v", "5", "-f", "mjpeg", "-"],
-            capture_output=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return b""
+    return host.picture()
 
 
 def press(item: Item) -> bool:

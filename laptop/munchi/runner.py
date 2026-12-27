@@ -175,10 +175,10 @@ class Context:
         return what
 
     async def show_settings(self, page: str) -> None:
-        from .desktop import launch
+        from . import host
 
-        launch("gnome-control-center", *([page] if page else []))
-        opened = lambda: [w for w in self.desktop.windows() if "gnome-control-center" in w.app]  # noqa: E731
+        host.open_page(page)
+        opened = lambda: [w for w in self.desktop.windows() if host.SETTINGS_WINDOW in w.app]  # noqa: E731
         await self.wait_until(opened, "Settings to open", 30)
         self.desktop.activate(opened()[0].id)
         self.recent.add("app", "Settings", opened()[0].id)

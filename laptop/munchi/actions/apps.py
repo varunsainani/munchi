@@ -6,31 +6,16 @@ import asyncio
 import re
 from pathlib import Path
 
-import gi
+from rapidfuzz import fuzz
 
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio  # noqa: E402
-from rapidfuzz import fuzz  # noqa: E402
-
-from .. import screen
+from .. import host, screen
 from ..desktop import launch
+from ..host import NICKNAMES, installed
 from ..recent import CHROME_THING, IT, PAGES
 from .core import Failed, action, choice, text
 from .pages import close_page, close_window, is_users_own, show_tab
 
-NICKNAMES = {
-    "chrome": "google chrome", "browser": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code",
-    "code": "visual studio code", "file manager": "files", "word": "libreoffice writer", "writer": "libreoffice writer",
-    "excel": "libreoffice calc", "powerpoint": "libreoffice impress", "calc": "libreoffice calc", "notepad": "text editor",
-    "editor": "text editor", "command line": "terminal",
-}
-
-
-def installed() -> list[Gio.DesktopAppInfo]:
-    return [a for a in Gio.AppInfo.get_all() if a.should_show()]
-
-
-def app_scores(said: str) -> list[tuple[float, Gio.DesktopAppInfo]]:
+def app_scores(said: str) -> list[tuple[float, object]]:
     said = re.sub(r"\b(the|my|app|application|program)\b", " ", said.lower()).strip()
     said = NICKNAMES.get(said, re.sub(r"\s+", " ", said))
     scored = []
@@ -50,14 +35,14 @@ def app_names() -> list[str]:
     return list(dict.fromkeys(app.get_name() for app in installed()))
 
 
-def named_in(words: str) -> Gio.DesktopAppInfo | None:
+def named_in(words: str):
     """The app whose whole name was spoken, if there is exactly one."""
     words = f" {re.sub(r'[^a-z0-9 ]', ' ', words.lower())} "
     found = {app.get_name(): app for app in installed() if len(app.get_name()) > 3 and f" {app.get_name().lower()} " in words}
     return next(iter(found.values())) if len(found) == 1 else None
 
 
-async def find_app(ctx, said: str) -> Gio.DesktopAppInfo:
+async def find_app(ctx, said: str):
     ranked = app_scores(said)
     best = [row for row in ranked if row[0] >= 78]
     if not best and (meant := named_in(ctx.said)):  # the action got the name wrong, but the words had it right
@@ -72,27 +57,19 @@ async def find_app(ctx, said: str) -> Gio.DesktopAppInfo:
     return best[0][1]
 
 
-def windows_of(ctx, app: Gio.DesktopAppInfo) -> list:
-    marks = {(app.get_startup_wm_class() or "").lower(), Path(app.get_id() or "").stem.lower(),
-             Path(app.get_executable() or "").name.lower(), app.get_name().lower()} - {"", "env", "flatpak", "snap", "sh", "bash"}
-    return [w for w in ctx.desktop.windows() if any(m in w.app.split() or m == w.app for m in marks)]
+def windows_of(ctx, app) -> list:
+    return host.windows_of(ctx.desktop.windows(), app)
 
 
-# These reopen the user's last files, so typing would land in them. Always start with a blank page instead.
-CHROME = ("google-chrome.desktop", "com.google.Chrome.desktop")
-BLANK_PAGE = {"org.gnome.TextEditor.desktop": ("gnome-text-editor", "--standalone")}
-
-
-async def bring_up(ctx, app: Gio.DesktopAppInfo) -> int:
+async def bring_up(ctx, app) -> int:
     """Opens the app, or brings it forward if it is already open. Returns its window."""
-    blank = BLANK_PAGE.get(app.get_id())
-    open_now = [] if blank else windows_of(ctx, app)
+    open_now = [] if app.get_id() in host.BLANK_PAGE else windows_of(ctx, app)
     if open_now:
         ctx.desktop.activate(open_now[0].id)
         await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == open_now[0].id, app.get_name(), 5)
         return open_now[0].id
     before = {w.id for w in ctx.desktop.windows()}
-    launch(*(blank or ("gio", "launch", app.get_filename())))
+    host.start_app(app)
     fresh = lambda: [w for w in windows_of(ctx, app) if w.id not in before] or [w for w in ctx.desktop.windows() if w.id not in before]  # noqa: E731
     await ctx.wait_until(fresh, f"{app.get_name()} to open", 40)
     fresh = fresh()
@@ -110,7 +87,7 @@ async def open_app(ctx, name: str) -> str:
             return await open_chrome_profile(ctx, profile)
     app = await find_app(ctx, name)
     async with ctx.step(f"Open {app.get_name()}"):
-        if app.get_id() in CHROME:  # never the user's own window, that one is theirs
+        if app.get_id() in host.CHROME_APPS:  # never the user's own window, that one is theirs
             from .web import open_blank
 
             return "Chrome is in front" if await open_blank(ctx) else "Chrome is open"

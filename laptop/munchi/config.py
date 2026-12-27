@@ -6,12 +6,21 @@ import json
 import os
 import re
 import secrets
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_DIR = Path(os.environ.get("MUNCHI_CONFIG", Path.home() / ".config/munchi"))
-DATA_DIR = Path(os.environ.get("MUNCHI_DATA", Path.home() / ".local/share/munchi"))
-MODELS_DIR = Path(os.environ.get("MUNCHI_MODELS", Path.home() / ".local/share/munchi/models"))
+
+def host_paths() -> tuple[Path, Path]:
+    """The folders for settings and for everything bigger."""
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "Munchi", Path(os.environ["LOCALAPPDATA"]) / "Munchi"
+    return Path.home() / ".config/munchi", Path.home() / ".local/share/munchi"
+
+
+CONFIG_DIR = Path(os.environ.get("MUNCHI_CONFIG", host_paths()[0]))
+DATA_DIR = Path(os.environ.get("MUNCHI_DATA", host_paths()[1]))
+MODELS_DIR = Path(os.environ.get("MUNCHI_MODELS", host_paths()[1] / "models"))
 
 LOCAL_PORT = int(os.environ.get("MUNCHI_PORT", "8737"))
 

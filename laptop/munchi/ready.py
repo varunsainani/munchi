@@ -13,7 +13,8 @@ import httpx
 
 from . import config
 from .actions import tools
-from .actions.system import get, volume_now
+from .actions.system import volume_now
+from .host import notifications_hidden
 from .brain import RULES, Brain
 from .desktop import Desktop, run
 
@@ -40,7 +41,7 @@ async def report(settings) -> bool:
         break
     level, muted = volume_now()
     add(GOOD if not muted and level >= 20 else WEAK, "Sound is off" if muted else f"Sound at {level}%", "Turn the sound up if you want to play music.")
-    hidden = get("org.gnome.desktop.notifications", "show-banners") == "false"
+    hidden = notifications_hidden()
     add(GOOD if hidden else WEAK, "Notifications are hidden" if hidden else "Private notifications can pop up on the projector", "Say “turn off my notifications”.")
     screens = Desktop().monitors()
     add(GOOD, f"{len(screens)} screen{'s' if len(screens) > 1 else ''}: " + ", ".join(f"{w}x{h}" for _, _, w, h in screens))

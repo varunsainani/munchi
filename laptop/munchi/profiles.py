@@ -13,9 +13,10 @@ from pathlib import Path
 
 from rapidfuzz import fuzz
 
+from .host import CHROME_DATA
 from .words import likeness, skeleton
 
-CHROME = Path.home() / ".config/google-chrome"
+CHROME = CHROME_DATA
 
 
 @dataclass(frozen=True)

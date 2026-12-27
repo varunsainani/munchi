@@ -3,7 +3,7 @@
 import pytest
 
 pytest.importorskip("gi")
-bar_module = pytest.importorskip("munchi.bar")
+bar_module = pytest.importorskip("munchi.ubuntu.bar")
 
 
 @pytest.fixture
