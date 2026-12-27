@@ -195,7 +195,7 @@ PAGES = {
 async def open_settings(ctx, page: str = "main") -> str:
     async with ctx.step("Open Settings"):
         await ctx.show_settings(PAGES[page])
-    return "Settings is open"
+    return "Settings is open" + (f" on the {page} page" if page != "main" else "")
 
 
 @action("Lock the screen.")

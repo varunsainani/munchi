@@ -202,6 +202,15 @@ class Desktop:
         self.moved_by_us = time.monotonic()
         run("xdotool", "type", "--clearmodifiers", "--delay", "14", "--file", "-", stdin=text, timeout=20 + len(text) * 0.05)
 
+    def click(self, x: int, y: int) -> None:
+        """Presses at a place and puts the pointer back where the user had it."""
+        self.moved_by_us = time.monotonic()
+        was = self.pointer()
+        run("xdotool", "mousemove", str(x), str(y), "click", "1")
+        time.sleep(0.08)
+        run("xdotool", "mousemove", str(was[0]), str(was[1]))
+        self.moved_by_us = time.monotonic()
+
     def scroll(self, down: bool, amount: int = 6) -> None:
         self.moved_by_us = time.monotonic()
         run("xdotool", "click", "--repeat", str(amount), "--delay", "25", "5" if down else "4")

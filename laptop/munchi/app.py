@@ -11,10 +11,11 @@ from collections.abc import Callable
 import numpy as np
 
 from . import __version__
+from .actions.system import SINK, players, volume_now
 from .brain import Brain
 from .browser import Browser
 from .config import DATA_DIR, LOCAL_PORT, Settings, pairing_key
-from .desktop import Desktop, launch
+from .desktop import Desktop, launch, run
 from .hear import Ear, to_float
 from .link import Link
 from .runner import Runner
@@ -25,6 +26,7 @@ log = logging.getLogger("munchi")
 LONGEST_COMMAND = 30
 QUIET_SECONDS = 3.0
 MOUSE_NUDGE = 80
+HUSHED = 8
 CLIPS_TO_LEARN = 5
 ALARM_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 
@@ -43,6 +45,7 @@ class Munchi:
         self.learning: list[np.ndarray] | None = None
         self._finishing = False
         self._quiet = Quiet()
+        self._sound, self._loud = asyncio.Lock(), None
         self._outbox: asyncio.Queue[dict] = asyncio.Queue()
         self._jobs: set[asyncio.Task] = set()
 
@@ -54,7 +57,10 @@ class Munchi:
         self.emit({"t": "state", "s": "idle"})
         await self._welcome()
         log.info("ready")
-        await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse())
+        try:
+            await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse())
+        finally:
+            await self._unhush()
 
     # Sending
 
@@ -132,23 +138,45 @@ class Munchi:
         self.learning = (self.learning or []) if learn else None
         self._quiet = Quiet()
         self.listening = True
+        self._background(self._hush())
         self.ear.start()
         self.emit({"t": "state", "s": "listening"})
 
     def _stop_listening(self) -> None:
         self.listening = False
         self.ear.cancel()
+        self._background(self._unhush())
+
+    def _background(self, job) -> None:
+        task = asyncio.create_task(job)
+        self._jobs.add(task)
+        task.add_done_callback(self._jobs.discard)
+
+    async def _hush(self) -> None:
+        """Music from the laptop would go straight into the phone's microphone, so it is turned down for a moment."""
+        async with self._sound:
+            if self._loud is not None:
+                return
+            level, muted = await asyncio.to_thread(volume_now)
+            if not muted and level > HUSHED and any(p.playing for p in await asyncio.to_thread(players)):
+                self._loud = level
+                await asyncio.to_thread(run, "wpctl", "set-volume", SINK, f"{HUSHED / 100:.2f}")
+
+    async def _unhush(self) -> None:
+        async with self._sound:
+            if self._loud is not None:
+                level, self._loud = self._loud, None
+                await asyncio.to_thread(run, "wpctl", "set-volume", SINK, f"{level / 100:.2f}")
 
     def _finish(self) -> None:
         if not self.listening:
             return
         self.listening = False
-        job = asyncio.create_task(self._understand())
-        self._jobs.add(job)
-        job.add_done_callback(self._jobs.discard)
+        self._background(self._understand())
 
     async def _understand(self) -> None:
         self.emit({"t": "state", "s": "thinking"})
+        await self._unhush()  # before the command runs, because it may be about the volume
         if self.learning is not None:
             return await self._learn()
         heard = await self.ear.finish()

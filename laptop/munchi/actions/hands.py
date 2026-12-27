@@ -1,0 +1,204 @@
+"""Using any app the way a person does: look, find the right thing, press it, check what changed."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+
+from .. import screen
+from ..desktop import Window
+from ..screen import Item
+from .core import SCREEN, Failed, action, choice, text
+
+NEVER = re.compile(
+    r"\b(?:delete|remove|erase|trash|discard|wipe|format|uninstall|buy|purchase|pay|checkout|check out|place (?:your )?order|order now|withdraw|transfer|"
+    r"donate|add card|deactivate|close (?:my )?account|log ?out|sign ?out|unsubscribe|empty (?:bin|trash))\b", re.I)
+SENDS = re.compile(r"^(?:send|post|publish|share|tweet|reply all|submit)\b", re.I)
+MAY_SEND = re.compile(r"\b(?:send|post|publish|share|tweet|reply|submit|message|mail|email|write to|tell|comment)\b", re.I)
+HUMAN = re.compile(r"verify (?:that )?you(?:'re| are) (?:a )?human|i'm not a robot|are you a robot|captcha|unusual traffic|needs a human touch|press (?:and|&) hold", re.I)
+SCREEN_TOO_DARK = 9  # fewer things than this in a Chrome window means its pages are hidden from us
+
+
+async def front(ctx) -> Window:
+    window = ctx.desktop.active()
+    if window is None:
+        raise Failed("No window is open.")
+    if re.search(r"terminal|konsole|xterm|kitty|tilix|alacritty", window.app):
+        raise Failed("The terminal is in front, and I don't work in there. Open the window you mean first.")
+    return next((w for w in ctx.desktop.windows() if w.id == window.id), window)
+
+
+async def look(ctx, window: Window) -> tuple[list[Item], str]:
+    items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
+    for _ in range(12):  # a page that has just opened describes itself a moment later
+        if len(items) >= SCREEN_TOO_DARK or "chrome" not in window.app:
+            break
+        await ctx.sleep(0.4)
+        items, words = await asyncio.to_thread(screen.look, window.pid, window.title, ctx.desktop.size())
+    if len(items) < SCREEN_TOO_DARK and "google-chrome" in window.app and "munchi" not in window.app:
+        raise Failed("I can open pages in your own Chrome, but I can't see inside them yet. Run “munchi my-chrome” once.")
+    if HUMAN.search(words) or any(HUMAN.search(item.name) for item in items):
+        raise Failed("This site wants to check that you're a human. That part is yours.")
+    return items, words
+
+
+def allowed(item: Item, goal: str) -> None:
+    if NEVER.search(item.name):
+        raise Failed(f"I don't press “{item.name[:40]}”. That one is yours.")
+    if SENDS.match(item.name) and not MAY_SEND.search(goal):
+        raise Failed(f"I stopped before “{item.name[:40]}”, because you didn't ask me to send anything.")
+
+
+def describe(item: Item) -> str:
+    return f"{item.kind} “{item.name[:90]}”" + (f" = {item.value[:40]}" if item.value else "")
+
+
+async def press(ctx, window: Window, item: Item, quick: bool = False) -> bool:
+    """Presses it and says whether anything changed."""
+    before = screen.fingerprint(*await look(ctx, window)), window.title, {w.id for w in ctx.desktop.windows()}
+    if not await asyncio.to_thread(screen.press, item):
+        ctx.desktop.click(*item.middle)
+    for _ in range(4 if quick else 14):
+        await ctx.sleep(0.12 if quick else 0.25)
+        now = next((w for w in ctx.desktop.windows() if w.id == window.id), None)
+        if now is None or now.title != before[1] or {w.id for w in ctx.desktop.windows()} != before[2]:
+            return True
+        items, words = await asyncio.to_thread(screen.look, now.pid, now.title, ctx.desktop.size())
+        if screen.fingerprint(items, words) != before[0]:
+            return True
+    return False
+
+
+async def fill(ctx, window: Window, item: Item, words: str, enter: bool) -> None:
+    if item.kind == "password":
+        raise Failed("I don't touch passwords. Please type that one yourself.")
+    if not await asyncio.to_thread(screen.focus, item):
+        ctx.desktop.click(*item.middle)
+    await ctx.sleep(0.25)
+    active = ctx.desktop.active()
+    if not active or active.id != window.id:
+        raise Failed("Another window came in front, so I stopped before typing.")
+    if item.value:
+        ctx.desktop.keys("ctrl+a")
+    await asyncio.to_thread(ctx.desktop.type, words)
+    if enter:
+        ctx.desktop.keys("Return")
+        await ctx.sleep(0.8)
+
+
+@action("Press one button, link, tab or menu in the window in front, by its name.", SCREEN, name=text("the words on it, as the user said them"))
+async def click(ctx, name: str) -> str:
+    window = await front(ctx)
+    async with ctx.step(f"Find “{name}”"):
+        found = screen.matching(name, (await look(ctx, window))[0])
+        if not found:
+            raise Failed(f"I can't see “{name}” in this window.")
+        different = list(dict.fromkeys(item.name for item in found))
+        item = found[0]
+        if len(different) > 1:
+            picked = await ctx.ask(f"Which {name}?", [n[:40] for n in different[:5]])
+            item = next(i for i in found if i.name == different[picked])
+    allowed(item, f"send {name}")  # the user named this button, so sending is what they asked for
+    async with ctx.step(f"Press “{item.name[:40]}”"):
+        if not await press(ctx, window, item):
+            raise Failed(f"I pressed “{item.name[:40]}”, but nothing seemed to happen.")
+    return f"Pressed {item.name[:50]}"
+
+
+@action(
+    "Write something into one field of the window in front.", SCREEN,
+    field=text("the name of the field, such as Search or Subject"), words=text("exactly what to write"),
+    enter=choice("yes", "no", about="press Enter afterwards, for a search", optional=True),
+)
+async def fill_in(ctx, field: str, words: str, enter: str = "no") -> str:
+    window = await front(ctx)
+    async with ctx.step(f"Find the {field} field"):
+        items = (await look(ctx, window))[0]
+        found = screen.matching(field, items, fields=True)
+        blank = [i for i in items if i.kind == "field"]
+        if not found and len(blank) == 1:
+            found = blank
+        if not found:
+            raise Failed(f"I can't see a field called {field}.")
+    async with ctx.step("Write it"):
+        await fill(ctx, window, found[0], words, enter == "yes")
+    return f"Written in {found[0].name[:40] or field}"
+
+
+@action(
+    "Read the window in front and answer a question about it, or say what it shows.", SCREEN,
+    question=text("what the user wants to know, for example 'summarise this page'"),
+)
+async def read_screen(ctx, question: str) -> str:
+    window = await front(ctx)
+    async with ctx.step("Read the window"):
+        _, words = await look(ctx, window)
+        if len(words) < 20:
+            raise Failed("There's no text here that I can read.")
+    async with ctx.step("Work out the answer"):
+        answer = await ctx.brain.about_page(question, window.title, words)
+    ctx.page("On the screen", answer)
+    return re.split(r"(?<=[.!?])\s", answer)[0][:140]
+
+
+STEPS = 12
+
+
+@action(
+    "Do a task inside the app or website in front that needs several presses or reading what is there, and that no other function covers. "
+    "For example: open the first result, play the second video, write a new note in this app, find something on this website. "
+    "Open the app or website with its own function first.", SCREEN,
+    goal=text("the whole task in one or two sentences, with every detail the user gave"),
+)
+async def operate(ctx, goal: str) -> str:
+    done, stuck = [], 0
+    for _ in range(STEPS):
+        window = await front(ctx)
+        items, words = await look(ctx, window)
+        shown = items[:130]
+        moves = await ctx.brain.next_move(goal, window.title, [describe(i) for i in shown], words, done)
+        for turn, (move, args) in enumerate(moves):
+            if move == "finished":
+                if turn:
+                    break  # look again before believing it
+                answer = str(args.get("result") or "Done")
+                if len(answer) > 90:
+                    ctx.page("Done", answer)
+                return answer[:140]
+            if move == "give_up":
+                raise Failed(str(args.get("reason") or "I couldn't do that here."))
+            if move == "scroll":
+                async with ctx.step("Scroll"):
+                    ctx.desktop.scroll(args.get("way") != "up")
+                    await ctx.sleep(0.6)
+                done.append(f"scrolled {args.get('way', 'down')}")
+                break
+            number = int(args.get("number", -1))
+            if not 0 <= number < len(shown):
+                stuck += 1
+                done.append(f"chose number {number}, which does not exist")
+                break
+            item = shown[number]
+            if turn:  # the screen may have moved on since the list was made
+                now = [i for i in (await look(ctx, await front(ctx)))[0] if (i.kind, i.name) == (item.kind, item.name)]
+                if not now:
+                    break
+                item = now[0]
+            if move == "press":
+                allowed(item, goal)
+                async with ctx.step(f"Press “{item.name[:34]}”"):
+                    changed = await press(ctx, window, item, quick=len(moves) > 1)
+                stuck = 0 if changed else stuck + 1
+                done.append(f"pressed {item.kind} “{item.name[:60]}” -> {'the screen changed' if changed else 'nothing changed'}")
+            elif item.kind in ("field", "password"):
+                words_to_write = str(args.get("words", ""))
+                async with ctx.step(f"Write in {item.name[:24] or 'the field'}"):
+                    await fill(ctx, window, item, words_to_write, args.get("enter") == "yes")
+                done.append(f"wrote “{words_to_write[:60]}” in {item.kind} “{item.name[:40]}”" + (" and pressed Enter" if args.get("enter") == "yes" else ""))
+            else:
+                stuck += 1
+                done.append(f"“{item.name[:40]}” is not a field")
+                break
+        if stuck >= 3:
+            break
+    raise Failed("I tried a few ways, but I couldn't finish that here.")

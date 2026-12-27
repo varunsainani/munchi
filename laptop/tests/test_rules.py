@@ -26,6 +26,12 @@ SAID = [
     ("turn off my notifications", [("switch", {"what": "do_not_disturb", "state": "on"})]),
     ("turn the notifications on", [("switch", {"what": "do_not_disturb", "state": "off"})]),
     ("silence all notifications", [("switch", {"what": "do_not_disturb", "state": "on"})]),
+    ("open settings and go to the sound page", [("open_settings", {"page": "sound"})]),
+    ("open wi-fi settings", [("open_settings", {"page": "wifi"})]),
+    ("click the compose button", [("click", {"name": "compose button"})]),
+    ("write lofi music in the search box", [("fill_in", {"field": "search", "words": "lofi music", "enter": "yes"})]),
+    ("what's on my screen", [("read_screen", {"question": "what's on my screen"})]),
+    ("summarise this page", [("read_screen", {"question": "summarise this page"})]),
     ("turn bluetooth off", [("switch", {"what": "bluetooth", "state": "off"})]),
     ("turn off the wi-fi", [("switch", {"what": "wifi", "state": "off"})]),
     ("Open the calculator", [("open_app", {"name": "calculator"})]),
@@ -143,6 +149,8 @@ def test_numbers():
     assert digits("six thirty") == "6 30"
     assert digits("nine fifteen am") == "9 15 am"
     assert digits("one hundred twenty") == "120"
+    assert digits("play another one") == "play another one" and digits("one more time") == "one more time"
+    assert digits("at one") == "at 1" and digits("one thousand") == "1000" and digits("the one hundred rupees") == "the 100 rupees"
 
 
 def test_names_that_sound_alike():

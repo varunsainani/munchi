@@ -2,6 +2,7 @@
 munchi pair       show the QR code for the phone
 munchi phone      pair a phone plugged in by USB
 munchi chrome     sign in to websites in Munchi's own Chrome
+munchi my-chrome  let Munchi press things in your own Chrome too
 munchi contact    add someone Munchi may message
 munchi key        add a key safely: gemini, groq, whatsapp, email or name
 munchi check      see what is set up
@@ -23,7 +24,7 @@ from . import config
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "contact", "key", "check", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "pair", "phone", "chrome", "my-chrome", "contact", "key", "check", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
     parser.add_argument("--new-key", action="store_true", help="with pair: unpair every old phone")
@@ -34,7 +35,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
     {"run": lambda: run(settings, not args.no_bar), "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
-     "chrome": chrome, "contact": lambda: contact(args), "check": lambda: check(settings), "key": lambda: key(args.words),
+     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "key": lambda: key(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
 
@@ -79,6 +80,26 @@ def chrome() -> None:
     PROFILE.mkdir(parents=True, exist_ok=True)
     launch(*command("--new-window", "https://accounts.google.com"))
     print("Sign in to what Munchi should use. You can do this while Munchi is running.")
+
+
+def my_chrome(words: list[str]) -> None:
+    """Chrome only describes its pages to other programs if it was started that way."""
+    from pathlib import Path
+
+    ours = Path.home() / ".local/share/applications/google-chrome.desktop"
+    mark, switch = "# Changed by Munchi", "--force-renderer-accessibility"
+    if words[:1] == ["undo"]:
+        if ours.exists() and mark in ours.read_text():
+            ours.unlink()
+        print("Done. From the next start, your Chrome is as it was before.")
+        return
+    if ours.exists() and mark not in ours.read_text():
+        sys.exit(f"You already have your own {ours}. Add {switch} after google-chrome-stable in its Exec lines.")
+    theirs = Path("/usr/share/applications/google-chrome.desktop").read_text()
+    ours.parent.mkdir(parents=True, exist_ok=True)
+    ours.write_text(mark + "\n" + theirs.replace("/usr/bin/google-chrome-stable", f"/usr/bin/google-chrome-stable {switch}"))
+    print("Done. Close all your Chrome windows and open Chrome again from its icon. Your tabs come back with Ctrl+Shift+T.")
+    print("To take it back: munchi my-chrome undo")
 
 
 def contact(args) -> None:

@@ -14,9 +14,14 @@ BIG = {"hundred": 100, "thousand": 1000, "lakh": 100_000, "lac": 100_000}
 NUMBER_WORD = r"(?:%s)" % "|".join([*ONES, *TENS, *BIG])
 
 
+NOT_A_NUMBER = "another|this|that|next|last|the|which|other|different|new|old|same|first|second|third|previous|better|good|nice|every|any|some|no"
+
+
 def digits(text: str) -> str:
     """'fifty percent' becomes '50 percent' and '2,000' becomes '2000'."""
     text = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", text)
+    # In "another one" and "one more time" it is not a number.
+    text = re.sub(rf"\b({NOT_A_NUMBER})\s+one\b(?!\s+(?:hundred|thousand|lakh|lac)\b)|\bone(?=\s+more\b)", lambda m: f"{m[1]} \0" if m[1] else "\0", text, flags=re.I)
 
     def swap(match: re.Match) -> str:
         total = current = 0
@@ -37,7 +42,8 @@ def digits(text: str) -> str:
 
     text = re.sub(rf"\b{NUMBER_WORD}(?:(?:\s+and\s+|[\s-]+){NUMBER_WORD})*\b", swap, text, flags=re.I)
     # "2 thousand" from a recogniser that writes digits
-    return re.sub(r"\b(\d+)\s+(thousand|lakh|lac|hundred)\b", lambda m: str(int(m[1]) * BIG[m[2].lower()]), text, flags=re.I)
+    text = re.sub(r"\b(\d+)\s+(thousand|lakh|lac|hundred)\b", lambda m: str(int(m[1]) * BIG[m[2].lower()]), text, flags=re.I)
+    return text.replace("\0", "one")
 
 
 UNITS = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}

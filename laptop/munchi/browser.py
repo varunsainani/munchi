@@ -1,8 +1,8 @@
 """Munchi's own Chrome: a normal window with its own profile.
 
-Nothing controls the pages in it. Munchi opens an address the way a person would,
-and learns what happened from the window title and Ubuntu's media controls. Sites
-therefore treat it as the ordinary browser it is, and signing in works normally.
+Munchi opens an address the way a person would, and learns what happened from the
+window title and Ubuntu's media controls. The pages describe their buttons to
+assistive tools, which is how Munchi can press them by name. Signing in works normally.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def site_of(url: str) -> str:
 
 def command(*more: str) -> list[str]:
     return ["google-chrome", f"--user-data-dir={PROFILE}", "--class=munchi-chrome", "--no-first-run",
-            "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", *more]
+            "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", "--force-renderer-accessibility", *more]
 
 
 async def finds(host: str) -> bool:

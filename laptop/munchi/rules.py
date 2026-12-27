@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .actions.system import ACCENTS
+from .actions.system import ACCENTS, PAGES
 from .actions.web import address_for
+from .recent import HIM, IT
 from .words import digits, likeness
 
 Call = tuple[str, dict]
@@ -54,7 +55,7 @@ def read(text: str, people: list[str]) -> list[Call] | Unsure | None:
                     f"Is “{body[split.start():].strip(' ,.')}” part of the message?",
                     [("No, it's another task", [(name, short), *rest]), ("Yes, send it all", [(name, args)])])
         return [(name, args)]
-    if typed := re.match(r"type (?:in |the words? )?(.+)$", tidy(text, " "), re.I | re.S):
+    if typed := re.match(r"type (?:in |the words? )?(?!.+ (?:in|into) the .+ (?:field|box|bar)$)(.+)$", tidy(text, " "), re.I | re.S):
         return [("type_text", {"words": typed[1]})]  # exactly as said, with its full stop
     if whole := _in_profile(said) or _one(said):
         return [whole]
@@ -76,8 +77,18 @@ ONLY_PROFILE = re.compile(
     r"(?P<who>[\w.' ]{2,30}?)(?:\s+chrome)?\s+(?:profile|account)(?:\s+(?:in|on|of)\s+(?:google )?chrome)?$", re.I)
 
 
+ALWAYS = re.compile(
+    r"^(?:(?:from now on|always)[\s,]+)?(?:always )?(?:use|open everything in|do everything in|work in) (?:my |the )?(?P<who>.{2,30}?)(?: chrome)?(?: profile| account)?"
+    r"(?P<tail> from now on| by default| always| for everything)?$", re.I)
+
+
 def _in_profile(said: str) -> Call | None:
     """'Open YouTube in my work profile' means the user's own Chrome, not Munchi's."""
+    if (found := ALWAYS.match(said)) and (re.search(r"profile|account|own chrome", said, re.I) or found["tail"]) and not NEXT_TASK.search(said):
+        who = found["who"]
+        return "use_profile", {"profile": "munchi" if re.match(r"(?:your|munchi)", who, re.I) else who}
+    if found := re.match(rf"^(?:open|play|show|start) (?P<it>{IT}|the (?:video|song|music|website|page))(?: again)? (?:in|on|with) (?:my |the )?(?P<who>[\w.' ]{{2,30}}?)(?: chrome)? (?:profile|account)$", said, re.I):
+        return "open_again", {"profile": found["who"]}
     if (found := PROFILE.match(said)) and (call := _one(found["task"])):
         name, args = call
         if name in ("open_website", "search", "play_video"):
@@ -112,6 +123,10 @@ def _merge(calls: list[Call]) -> list[Call]:
 # Messages come first, because their text can contain any other command.
 
 def _message(said: str, people: list[str]) -> Call | None:
+    same = re.match(
+        rf"(?:send|forward) (?:{IT}|the same (?:message|msg|text)|that (?:message|msg|text))(?: message)? to (?P<who>[\w' ]{{2,30}}?)(?: too| also| as well)?$", said, re.I)
+    if same:
+        return "send_whatsapp", {"to": same["who"], "message": "{same message}"}
     found = re.match(
         rf"(?:(?:open|go to|start)\s+{APP}\s*[,.]?\s*(?:and\s+)?(?:then\s+)?)?"
         rf"(?:(?:send|write|drop)\s+(?:an?\s+|the\s+)?(?P<kind>{APP}\s+(?:message|msg|text)|{APP}|message|msg|text|e-?mail|mail)"
@@ -129,7 +144,7 @@ def _message(said: str, people: list[str]) -> Call | None:
         who, body = _who_and_what(found["rest"], people)
         if not who or not body:
             return None
-        if (found["verb"] or "").lower() == "tell" and max((likeness(who, p) for p in people), default=0) < 74:
+        if (found["verb"] or "").lower() == "tell" and not re.fullmatch(HIM, who, re.I) and max((likeness(who, p) for p in people), default=0) < 74:
             return None  # "tell me a joke" is not a message
     email = bool(re.match(r"e-?mail|mail", kind, re.I))
     who = re.sub(rf"\s+(?:on|in|through|via|by)\s+{APP}$", "", who.strip(" ,."), flags=re.I)
@@ -144,6 +159,8 @@ def _who_and_what(rest: str, people: list[str]) -> tuple[str, str]:
     if marked and len(marked["who"].split()) <= 4:
         return marked["who"], marked["body"]
     words = rest.split()
+    if len(words) > 1 and re.fullmatch(HIM, words[0], re.I):
+        return words[0], " ".join(words[2:] if words[1].lower() == "that" and len(words) > 2 else words[1:])
     for count in (3, 2, 1):
         who = " ".join(words[:count]).strip(",.:")
         if len(words) > count and max((likeness(who, p) for p in people), default=0) >= 90:
@@ -166,7 +183,7 @@ def _one(said: str) -> Call | None:
     return None
 
 
-FREE_TEXT = {"name", "query", "site", "about"}
+FREE_TEXT = {"name", "query", "site", "about", "words", "field"}
 
 
 def _as_said(value: str, said: str) -> str:
@@ -175,7 +192,7 @@ def _as_said(value: str, said: str) -> str:
 
 
 _FIXED = {"dark", "light", "switch", "down", "mute", "unmute", "wifi", "bluetooth", "close", "focus", "left", "right",
-          "play", "pause", "next", "previous", "chrome", "firefox", "time", "date", "battery", "today", "yesterday", "alarm", "timer", "reminder"}
+          "play", "pause", "next", "previous", "chrome", "firefox", "time", "date", "battery", "today", "yesterday", "same", "another", "alarm", "timer", "reminder"}
 
 
 def _level(kind: str):
@@ -205,6 +222,19 @@ KEYS = {"copy": "copy", "copy it": "copy", "copy that": "copy", "paste": "paste"
         "close this tab": "close_tab", "close the tab": "close_tab", "next tab": "next_tab", "refresh": "refresh",
         "refresh the page": "refresh", "reload": "refresh", "go back": "back", "full screen": "full_screen",
         "zoom in": "zoom_in", "zoom out": "zoom_out", "scroll down": "scroll_down", "scroll up": "scroll_up", "print": "print"}
+
+
+def _settings(name: str) -> Call | None:
+    name = re.sub(r"wi-?\s?fi", "wifi", name).strip()
+    page = {"notification": "notifications", "volume": "sound", "audio": "sound", "screen": "display", "displays": "display", "battery": "power",
+            "theme": "appearance", "wallpaper": "background", "internet": "network"}.get(name, name)
+    return ("open_settings", {"page": page}) if page in PAGES else None
+
+
+def _which(name: str) -> dict:
+    """'This window' is the one in front. 'It' and 'that' are the last thing Munchi opened."""
+    name = re.sub(r"^the ", "", name.strip())
+    return {} if name in ("this", "window", "current", "current one") else {"name": name}
 
 
 def _open(m):
@@ -266,8 +296,8 @@ RULES: list[tuple[str, object]] = [
      lambda m: ("switch", {"what": SWITCH[re.sub(r'wi.?fi', 'wifi', m["what"])], "state": "on" if m["s"] == "enable" else "off"})),
     # The laptop
     (r"(?:open |go to |show )?(?:the |my )?settings", lambda m: ("open_settings", {})),
-    (r"(?:open |go to |show )(?:the |my )?(?P<p>wi-?fi|bluetooth|sound|display|power|keyboard|mouse|background|notifications?|privacy|network) settings",
-     lambda m: ("open_settings", {"page": re.sub(r"wi-?fi", "wifi", m["p"]).replace("notification", "notifications").replace("ss", "s")})),
+    (r"(?:(?:open |go to |show )(?:the |my )?)?settings (?:and |then |, ?)*(?:go to|open|show)(?: me)? (?:the |my )?(?P<p2>[\w -]+?)(?: page| section| settings| part)?|"
+     r"(?:open |go to |show )(?:the |my )?(?P<p>[\w-]+) (?:settings|page (?:in|of) (?:the )?settings)", lambda m: _settings(m["p"] or m["p2"])),
     (r"lock (?:the |my )?(?:screen|laptop|computer)", lambda m: ("lock_screen", {})),
     (r"(?:take|capture) (?:a |the )?screen ?shot(?: of .*)?|screen ?shot", lambda m: ("take_screenshot", {})),
     (r"(?:what(?:'s| is) the time|what time is it|tell me the time)(?: now)?", lambda m: ("tell", {"what": "time"})),
@@ -277,18 +307,32 @@ RULES: list[tuple[str, object]] = [
     (r"undo (?:that|it|the last (?:one|change|thing|setting))|(?:put|change) it back", lambda m: ("undo_last", {})),
     # Windows
     (r"(?P<v>close|minimi[sz]e|maximi[sz]e) (?:the |my )?(?P<n>.+?)(?: window| app)?",
-     lambda m: ("window", {"move": m["v"].replace("z", "s"), **({} if m["n"] in ("this", "it", "window", "current") else {"name": m["n"]})})
+     lambda m: ("window", {"move": m["v"].replace("z", "s"), **_which(m["n"])})
      if m["n"] not in ("tab", "this tab") and len(m["n"].split()) <= 4 else None),
     (r"(?:put|move|place|snap) (?:the |my )?(?P<n>.+?)(?: window)? (?:on|to|onto) (?:the )?(?P<s>left|right)(?: side| half)?(?: of the screen)?",
-     lambda m: ("window", {"move": m["s"], **({} if m["n"] in ("this", "it") else {"name": m["n"]})})),
+     lambda m: ("window", {"move": m["s"], **_which(m["n"])})),
+    (rf"(?:bring|show)(?: me)? (?P<n>{IT}|the (?:video|music|song|page|website|app|document))(?: back| again| to the front| up| here)*|(?:go|switch) back to (?P<n2>{IT})",
+     lambda m: ("window", {"move": "focus", **_which(m["n"] or m["n2"])})),
+    (rf"make (?P<n>{IT}|the (?:video|page|window|app)) (?:full ?screen|bigger|big|fill the screen|larger)", lambda m: ("window", {"move": "maximise", **_which(m["n"])})),
     (r"(?:switch|go back) to (?:the |my )?(?P<n>[\w ]+?)(?: window| app)?",
      lambda m: ("window", {"move": "focus", "name": m["n"]}) if len(m["n"].split()) <= 3 else None),
     # Shortcuts in the open app
     (rf"(?:press )?(?P<k>{'|'.join(sorted(map(re.escape, KEYS), key=len, reverse=True))})", lambda m: ("shortcut", {"what": KEYS[m["k"]]})),
     (r"undo", lambda m: ("shortcut", {"what": "undo"})),
     (r"type (?:in |the words? )?(?P<w>.+)", lambda m: ("type_text", {"words": m["w"]})),
+    # Anything on the screen, by its name
+    (r"(?:click|press|tap|hit|push)(?: on)? (?:the )?(?P<n>.+)", lambda m: ("click", {"name": m["n"]}) if not re.search(r"^(?:enter|escape|key|first|second|third|last)\b", m["n"]) else None),
+    (r"(?:write|type|put|enter) (?P<w>.+?) (?:in|into|in to) the (?P<f>.+?)(?: field| box| bar)", lambda m: ("fill_in", {"field": m["f"], "words": m["w"], "enter": "yes" if "search" in m["f"] else "no"})),
+    (r"(?:what(?:'s| is| do you see)? (?:on|in) (?:my |the |this )?(?:screen|window|page)|read (?:this|the|my)(?: page| screen| window| email| article)?(?: (?:to me|out loud|aloud))?|(?:summari[sz]e|explain) (?:this|the)(?: page| screen| window| email| article)?)(?: for me)?",
+     lambda m: ("read_screen", {"question": m[0]})),
     # Media and web
-    (r"(?P<x>pause|resume|continue)(?: (?:the |this )?(?:music|video|song|it))?|play (?:the )?(?:music|video)|stop (?:the )?(?:music|video|song)",
+    (rf"(?:play|start|repeat) (?P<n>{IT}|(?:the|that|this) (?:same )?(?:video|song|music))(?: once| one)?(?: more| again)(?: time)?|(?:play|start) (?:it|that) from the (?:start|beginning)|replay(?: .*)?",
+     lambda m: ("play_more", {"which": "same"})),
+    (r"(?:play |put on |give me )?(?:another|a different|some other|one more)(?: (?:one|song|video|music|track))?|(?:play )?something else|(?:skip|change) (?:this|the|that) (?:song|video|music|one)|next one|play the next one|i don't like (?:this|that|it)(?: song| one| video)?",
+     lambda m: ("play_more", {"which": "another"})),
+    (rf"(?:open|reopen|start|show me) (?P<n>{IT}|the (?P<w>video|website|page|app|file|document|letter))(?: again| back up| once more)|reopen (?:the |my )?(?P<w2>.+)",
+     lambda m: ("open_again", {"what": m["w"] or m["w2"]} if m["w"] or m["w2"] else {})),
+    (r"(?P<x>pause|resume|continue)(?: (?:the |this |that )?(?:music|video|song|track|lofi|it|that|playing))?|play (?:the )?(?:music|video)|(?:play|start|un ?pause) (?:it|that)|stop (?:the )?(?:music|video|song)",
      lambda m: ("media", {"what": "pause" if m["x"] == "pause" or m[0].startswith("stop") else "play"})),
     (r"(?P<x>next|previous|skip)(?: (?:the |this )?(?:song|video|track))", lambda m: ("media", {"what": "previous" if m["x"] == "previous" else "next"})),
     (r"(?:open youtube and )?(?:search|find|look up|look for)(?: for)? (?P<q>.+?) on (?P<w>youtube|google|maps|google maps)",
@@ -296,6 +340,7 @@ RULES: list[tuple[str, object]] = [
     (r"(?:search|look)(?: (?P<w>youtube|google maps|google|maps|the web|the internet|online))?(?: for| up)? (?P<q>.+)",
      lambda m: ("search", {"query": m["q"], "where": m["w"].split()[-1] if m["w"] in ("youtube", "google", "maps", "google maps") else "google"})),
     (r"google (?P<q>(?!chrome|maps|drive|calendar|docs).+)", lambda m: ("search", {"query": m["q"], "where": "google"})),
+    (r"(?:pause|stop) (?:the )?(?!(?:it|that|this)$).{2,40}", lambda m: ("media", {"what": "pause"})),
     (r"(?:open youtube and )?play (?P<q>.+?)(?: on youtube| in youtube| from youtube)?", lambda m: ("play_video", {"query": m["q"]})),
     # Alarms
     (rf"(?:set|put|make|start|create)(?: up)? (?:me )?(?:an? |the )?(?P<kind>alarm|timer) (?P<time>{TIME})", _alarm),

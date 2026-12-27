@@ -48,7 +48,7 @@ WHATSAPP_ERRORS = {
 
 @action(
     "Send a WhatsApp message to a contact.", QUIET,
-    to=text("the contact's name as spoken"), message=text("the message, in the user's own words"),
+    to=text("the contact's name as spoken, or 'him' for the last person"), message=text("the message, in the user's own words, or {same message} to repeat the last one"),
 )
 async def send_whatsapp(ctx, to: str, message: str) -> str:
     if not ctx.settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID"):
@@ -65,6 +65,8 @@ async def send_whatsapp(ctx, to: str, message: str) -> str:
             ctx.card("whatsapp", person.name, message, "failed")
             raise Failed(WHATSAPP_ERRORS.get(code, "WhatsApp refused the message (code {code}).").format(name=person.name, code=code))
     ctx.card("whatsapp", person.name, message, "sent")
+    ctx.recent.add("message", message, to=person.name)
+    ctx.recent.add("person", person.name)
     return f"Sent to {person.name}"
 
 
@@ -87,7 +89,7 @@ def _error_code(reply: httpx.Response) -> int:
 
 @action(
     "Send an email to a contact.", QUIET,
-    to=text("the contact's name as spoken"), subject=text("a short subject line", optional=True),
+    to=text("the contact's name as spoken, or 'him' for the last person"), subject=text("a short subject line", optional=True),
     message=text("the full email text, polite and complete, written for the user"),
 )
 async def send_email(ctx, to: str, message: str, subject: str = "") -> str:
@@ -113,6 +115,8 @@ async def send_email(ctx, to: str, message: str, subject: str = "") -> str:
             ctx.card("email", person.name, message, "failed", mail["Subject"])
             raise Failed(f"Gmail says {person.name}'s address doesn't work.") from None
     ctx.card("email", person.name, message, "sent", mail["Subject"])
+    ctx.recent.add("message", message, to=person.name)
+    ctx.recent.add("person", person.name)
     return f"Email sent to {person.name}"
 
 

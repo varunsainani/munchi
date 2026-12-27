@@ -13,6 +13,7 @@ from gi.repository import Gio  # noqa: E402
 from rapidfuzz import fuzz  # noqa: E402
 
 from ..desktop import launch
+from ..recent import IT
 from .core import Failed, action, choice, text
 
 NICKNAMES = {
@@ -66,14 +67,14 @@ def windows_of(ctx, app: Gio.DesktopAppInfo) -> list:
 BLANK_PAGE = {"org.gnome.TextEditor.desktop": ("gnome-text-editor", "--standalone")}
 
 
-async def bring_up(ctx, app: Gio.DesktopAppInfo) -> None:
-    """Opens the app, or brings it forward if it is already open."""
+async def bring_up(ctx, app: Gio.DesktopAppInfo) -> int:
+    """Opens the app, or brings it forward if it is already open. Returns its window."""
     blank = BLANK_PAGE.get(app.get_id())
     open_now = [] if blank else windows_of(ctx, app)
     if open_now:
         ctx.desktop.activate(open_now[0].id)
         await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == open_now[0].id, app.get_name(), 5)
-        return
+        return open_now[0].id
     before = {w.id for w in ctx.desktop.windows()}
     launch(*(blank or ("gio", "launch", app.get_filename())))
     fresh = lambda: [w for w in windows_of(ctx, app) if w.id not in before] or [w for w in ctx.desktop.windows() if w.id not in before]  # noqa: E731
@@ -81,31 +82,39 @@ async def bring_up(ctx, app: Gio.DesktopAppInfo) -> None:
     fresh = fresh()
     ctx.desktop.activate(fresh[0].id)
     await ctx.settle(fresh[0].id, app.get_name())
+    return fresh[0].id
 
 
 @action("Open an app on the laptop, such as Files, Calculator or VS Code. Not for websites.", name=text("the app name"))
 async def open_app(ctx, name: str) -> str:
     app = await find_app(ctx, name)
     async with ctx.step(f"Open {app.get_name()}"):
-        await bring_up(ctx, app)
+        ctx.recent.add("app", app.get_name(), await bring_up(ctx, app))
     return f"{app.get_name()} is open"
 
 
 async def pick_window(ctx, name: str):
-    if not name or name in ("this", "it", "window", "this window", "the window"):
+    if not name or name.lower() in ("this", "window", "this window", "the window", "current window"):
         window = ctx.desktop.active()
         if not window:
             raise Failed("No window is open.")
-        return window
+        return window, "Window"
+    open_now = ctx.desktop.windows()
+    # First what Munchi opened itself: "it", "the music", "the piano one".
+    known = ctx.recent.window_for(name, {w.id for w in open_now})
+    if known:
+        return next(w for w in open_now if w.id == known.window), known.name[:40]
+    if re.fullmatch(IT, name.lower()):
+        raise Failed("I'm not sure which window you mean. Say its name.")
     matches = [
-        w for w in ctx.desktop.windows()
+        w for w in open_now
         if max(fuzz.partial_ratio(name.lower(), w.app), fuzz.partial_ratio(name.lower(), w.title.lower())) >= 85
     ]
     if not matches and (ranked := app_scores(name)) and ranked[0][0] >= 78:
         matches = windows_of(ctx, ranked[0][1])
     if not matches:
         raise Failed(f"{name.capitalize()} isn't open.")
-    return matches[0]
+    return matches[0], name[:1].upper() + name[1:]
 
 
 MOVES = ("close", "focus", "minimise", "maximise", "left", "right")
@@ -113,11 +122,10 @@ MOVES = ("close", "focus", "minimise", "maximise", "left", "right")
 
 @action(
     "Close, focus, minimise or maximise a window, or place it on the left or right half of the screen.",
-    move=choice(*MOVES), name=text("the app or window name. Leave out for the current window", optional=True),
+    move=choice(*MOVES), name=text("the app or window name, or 'it' for the last thing Munchi opened. Leave out for the window in front", optional=True),
 )
 async def window(ctx, move: str, name: str = "") -> str:
-    target = await pick_window(ctx, name)
-    label = name.capitalize() if name and name not in ("this", "it") else "Window"
+    target, label = await pick_window(ctx, name)
     desk = ctx.desktop
     async with ctx.step(f"{label}: {move}"):
         if move == "close":
@@ -228,6 +236,7 @@ async def open_file(ctx, name: str) -> str:
             return f"{path.name} was already open"
         before = {(w.id, w.title) for w in ctx.desktop.windows()}
         launch("xdg-open", str(path))
-        await ctx.wait_until(
-            lambda: any((w.id, w.title) not in before for w in ctx.desktop.windows()), f"{path.name} to open", 40)
+        opened = lambda: [w for w in ctx.desktop.windows() if (w.id, w.title) not in before]  # noqa: E731
+        await ctx.wait_until(opened, f"{path.name} to open", 40)
+        ctx.recent.add("file", path.name, opened()[0].id, path=str(path))
     return f"{path.name} is open"

@@ -23,6 +23,7 @@ from .actions import REGISTRY, Failed, Stopped, check_args
 from .actions.core import QUIET, SCREEN
 from .brain import Brain
 from .config import Settings
+from .recent import HIM, Recent
 from .rules import Unsure, read, tidy
 from .store import Store
 
@@ -32,6 +33,8 @@ Emit = Callable[[dict], None]
 ASK_SECONDS = 45
 UNDO_LIMIT = 10
 MOST_JOBS = 6
+MOST_ROUNDS = 6
+SAME_MESSAGE = "{same message}"
 TRY_AGAIN = {"try again", "do it again", "again", "retry", "once more", "one more time", "repeat that", "repeat"}
 STOP_WORDS = {"stop", "cancel", "stop it", "cancel it", "cancel that", "never mind", "nevermind", "leave it", "stop that"}
 
@@ -73,6 +76,14 @@ class Context:
 
     def table(self, title: str, rows: list[tuple[str, str]]) -> None:
         self._emit({"t": "table", "title": title, "rows": [list(row) for row in rows]})
+
+    def page(self, title: str, words: str) -> None:
+        """A longer answer on a slip of paper."""
+        self._emit({"t": "card", "app": "page", "to": title, "message": words, "state": "shown", "subject": ""})
+
+    @property
+    def brain(self) -> Brain:
+        return self._runner.brain
 
     async def ask(self, question: str, options: list[str]) -> int:
         return await self._runner.ask(self._job, question, options)
@@ -127,6 +138,13 @@ class Context:
                 raise Failed("The internet dropped while sending, so I'm not sure it went. Check before you send it again.") from error
 
     @property
+    def recent(self) -> Recent:
+        return self._runner.recent
+
+    def open_windows(self) -> set[int]:
+        return {w.id for w in self.desktop.windows()} if self.desktop else set()
+
+    @property
     def last_player(self) -> str:
         return self._runner.last_player
 
@@ -151,6 +169,7 @@ class Context:
         opened = lambda: [w for w in self.desktop.windows() if "gnome-control-center" in w.app]  # noqa: E731
         await self.wait_until(opened, "Settings to open", 30)
         self.desktop.activate(opened()[0].id)
+        self.recent.add("app", "Settings", opened()[0].id)
         await asyncio.sleep(0.5)  # give people time to see it before it changes
 
 
@@ -174,6 +193,7 @@ class Job:
     asking: bool = False
     left: list[str] = field(default_factory=list)  # how the actions still to come use the laptop
     now: str = ""
+    by_brain: bool = False
     why_stopped: str = "Stopped"
 
     @property
@@ -191,6 +211,7 @@ class Runner:
         self.step_numbers = itertools.count(1)
         self.jobs: dict[int, Job] = {}
         self.last_player = ""
+        self.recent = Recent()
         self._job_ids = itertools.count(1)
         self._changed = asyncio.Condition()
         self._asking = asyncio.Lock()
@@ -218,8 +239,9 @@ class Runner:
         """Starts a spoken command, or uses it to answer the open question."""
         said = tidy(words).lower()
         if said in STOP_WORDS:
-            self.stop()
-            return None
+            if self.stop() or not self._something_plays():
+                return None
+            words = "pause the music"  # nothing is being done, so "stop" can only mean the music
         if self._question and self._answers_question(words):
             return None
         if len(self.jobs) >= MOST_JOBS:
@@ -229,6 +251,15 @@ class Runner:
         self.jobs[job.id] = job
         job.task = asyncio.create_task(self._work(job, audio))
         return job.task
+
+    @staticmethod
+    def _something_plays() -> bool:
+        from .actions.system import players
+
+        try:
+            return any(player.playing for player in players())
+        except (OSError, RuntimeError):
+            return False
 
     def stop(self, why: str = "Stopped", only_screen: bool = False) -> bool:
         chosen = [job for job in self.jobs.values() if not only_screen or job.now == SCREEN]
@@ -300,10 +331,50 @@ class Runner:
         found = self._read(job.words)
         if isinstance(found, Unsure):
             return found.options[await self.ask(job, found.question, [label for label, _ in found.options])][1]
-        if found:
+        if found and self._possible(found):
             return found
-        calls = await self.brain.think(job.words, audio)
-        return [(name, {**args, "to": as_spoken(str(args["to"]), job.words)} if args.get("to") else args) for name, args in calls]
+        job.by_brain = True
+        return await self._ask_brain(job, audio)
+
+    def _possible(self, calls: list[tuple[str, dict]]) -> bool:
+        """The instant rules only read words. If they point at an app that isn't there, the brain should have a look."""
+        if not self.brain.ready or not self.desktop:
+            return True
+        from .actions.apps import app_scores
+
+        return all(app_scores(args["name"])[0][0] >= 78 for name, args in calls if name == "open_app")
+
+    async def _ask_brain(self, job: Job, audio=None) -> list[tuple[str, dict]]:
+        calls = await self.brain.think(job.words, audio, self.recent.for_brain(job.words))
+        return [(name, {**args, "to": self._not_guessed(str(args["to"]), job.words)} if args.get("to") else args) for name, args in calls]
+
+    @staticmethod
+    def _maybe_more(words: str, last: str) -> bool:
+        """Brains like to answer with the first step only. Worth asking again when something was just opened."""
+        opened = last in ("open_app", "open_website", "open_settings", "open_chrome_profile", "open_again", "window", "open_file", "click", "fill_in")
+        return opened and bool(re.search(r"\b(?:and|then|after|so|to)\b|,", words, re.I))
+
+    def _not_guessed(self, name: str, words: str) -> str:
+        """The brain may turn "him" into the last person, but it may not choose between two people."""
+        person = self.recent.last("person")
+        if person and person.name == name and re.search(rf"\b{HIM}\b", words, re.I):
+            return name
+        return as_spoken(name, words)
+
+    def _fill_in(self, args: dict) -> dict:
+        """Puts the real person and message in place of "him" and "the same message"."""
+        args = dict(args)
+        if re.fullmatch(HIM, str(args.get("to", "")).strip(), re.I):
+            person = self.recent.last("person")
+            if not person:
+                raise Failed("Who do you mean? Say the name.")
+            args["to"] = person.name
+        if str(args.get("message", "")).strip() == SAME_MESSAGE:
+            message = self.recent.last("message")
+            if not message:
+                raise Failed("I haven't sent a message yet, so I don't know which one you mean.")
+            args["message"] = message.name
+        return args
 
     async def _work(self, job: Job, audio) -> bool:
         began = time.monotonic()
@@ -317,18 +388,24 @@ class Runner:
             await self._tell_others()
             self._last = (words, calls)
             self.emit({"t": "state", "s": "working", "heard": words, "j": job.id})
-            results = []
-            for name, raw in calls:
-                args = check_args(name, raw)
+            results, queue = [], list(calls)
+            while queue:
+                name, raw = queue.pop(0)
+                args = check_args(name, self._fill_in(raw))
                 await self._my_turn(job, REGISTRY[name].uses)
                 job.now = REGISTRY[name].uses
                 result = await REGISTRY[name].run(Context(self, job), **args)
                 results.append(result)
                 self.store.remember(words, name, args, True, result)
                 job.now = ""
+                if not queue and job.by_brain and len(results) < MOST_ROUNDS and self._maybe_more(words, name):
+                    queue = await self.brain.what_is_left(words, results, self.recent.for_brain(words))
+                    calls = [*calls, *queue]
+                    self._last = (words, calls)
+                    job.left = ["", *(REGISTRY[n].uses if n in REGISTRY else QUIET for n, _ in queue)]
                 job.left.pop(0)
                 await self._tell_others()
-            ok, result = True, ". ".join(results)
+            ok, result = True, ". ".join(dict.fromkeys(results))
         except asyncio.CancelledError:
             result = job.why_stopped
         except (Failed, Stopped) as error:
@@ -342,6 +419,7 @@ class Runner:
             self.store.remember(words, name, args, False, result)
             if calls:
                 self._last_failed = (words, calls)
+        self.recent.said(words, result, ok)
         self.jobs.pop(job.id, None)
         await self._tell_others()
         self.emit({"t": "result", "ok": ok, "text": result, "secs": math.ceil((time.monotonic() - began) * 10) / 10, "j": job.id})

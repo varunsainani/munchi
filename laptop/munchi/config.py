@@ -31,6 +31,9 @@ GROQ_MODEL=openai/gpt-oss-120b
 # Relay address after deploying it, for example wss://munchi.yourname.workers.dev
 RELAY_URL=
 
+# Always open websites in this Chrome profile of yours. Empty means Munchi's own Chrome
+CHROME_PROFILE=
+
 # WhatsApp test number from Meta
 WHATSAPP_TOKEN=
 WHATSAPP_PHONE_ID=

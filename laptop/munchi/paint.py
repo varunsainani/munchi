@@ -359,16 +359,18 @@ APPS = {"whatsapp": "WhatsApp", "email": "Email"}
 
 def _chit(cr, model, x, bar_y, t):
     """The message on a slip of paper, stamped once it has really gone."""
-    card, w, h = model.card, 480, 196
+    card = model.card
+    page = card["app"] == "page"
+    w, h = 480, 262 if page else 196
     rise = ease((t - model.card_since) / 0.45) * ease(model.shown)
     cr.save()
     _paper(cr, x, bar_y - h - 18, w, h, rise)
-    write(cr, f"{APPS.get(card['app'], '')} to {card['to']}", 26, 18, 21, MADDER, 620, max_width=w - 52, alpha=rise)
+    write(cr, card["to"] if page else f"{APPS.get(card['app'], '')} to {card['to']}", 26, 18, 21, MADDER, 620, max_width=w - 52, alpha=rise)
     top = 52
     if card.get("subject"):
         write(cr, card["subject"], 26, 48, 21, INK, 640, max_width=w - 52, alpha=rise)
         top = 78
-    write(cr, card["message"], 26, top, 23, INK, 450, max_width=w - 52, lines=3, alpha=rise)
+    write(cr, card["message"], 26, top, 20 if page else 23, INK, 450, max_width=w - 52, lines=7 if page else 3, alpha=rise)
     if card["state"] in ("sent", "failed"):
         stamp(cr, "SENT" if card["state"] == "sent" else "NOT SENT", w - 104, h - 42, t - card.get("stamped", t), LEAF if card["state"] == "sent" else MADDER)
     cr.restore()

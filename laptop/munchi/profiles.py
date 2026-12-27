@@ -40,10 +40,10 @@ def matching(said: str, known: list[Profile]) -> list[Profile]:
     said = re.sub(r"\s+", " ", said).strip()
     if not said:
         return []
-    scored = []
-    for profile in known:
-        short = re.sub(r"\.(?:com|pk|org|net|edu)\b", "", profile.name)
-        both = f"{short} {profile.person}"
-        scored.append((max(likeness(said, short), likeness(said, profile.name), likeness(said, profile.person) - 1, likeness(said, both)), profile))
+    short = {p.folder: re.sub(r"\.(?:com|pk|org|net|edu)\b", "", p.name) for p in known}
+    # The profile's own name counts first. The person behind it only helps when no name fits.
+    by_name = [(max(likeness(said, short[p.folder]), likeness(said, p.name)), p) for p in known]
+    by_both = [(max(likeness(said, p.person) - 1, likeness(said, f"{short[p.folder]} {p.person}")), p) for p in known]
+    scored = by_name if max((score for score, _ in by_name), default=0) >= 78 else by_both
     best = max((score for score, _ in scored), default=0)
     return [profile for score, profile in scored if score >= 78 and score >= best - 3]

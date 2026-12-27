@@ -106,6 +106,7 @@ async def write_document(ctx, title: str, body: str) -> str:
         opened = lambda: [w for w in ctx.desktop.windows() if target.stem.lower() in w.title.lower()]  # noqa: E731
         await ctx.wait_until(opened, "Writer to open", 60)
         await ctx.settle(opened()[0].id, "Writer")
+        ctx.recent.add("document", title, opened()[0].id, path=str(target))
     return f"“{title}” is ready"
 
 
