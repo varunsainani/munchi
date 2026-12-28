@@ -15,7 +15,7 @@ import winreg
 import qrcode
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget
 
 from .. import config, google, update
 from ..profiles import profiles
@@ -29,6 +29,7 @@ AUTOSTART = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 LOOK = f"""
 QWidget#home {{ background: {COTTON}; }}
+QScrollArea#area {{ background: {COTTON}; border: none; }}
 QLabel {{ color: {INK}; font-family: 'Anek Latin'; font-size: 16px; }}
 QLabel#name {{ color: {MADDER}; font-family: 'Rozha One'; font-size: 44px; }}
 QLabel#head {{ font-size: 19px; font-weight: 600; }}
@@ -118,11 +119,22 @@ class Home(QWidget):
         self.checked.connect(self._key_checked)
         self.newer.connect(self._looked)
         self.fetched.connect(lambda part: self.renew.setText(f"Fetching the new version: {round(part * 100)}%"))
-        page = QHBoxLayout(self)
+        self.sheet = QWidget()  # everything is on it, and on a small screen it can be scrolled
+        self.sheet.setObjectName("home")
+        page = QHBoxLayout(self.sheet)
         page.setContentsMargins(34, 28, 34, 28)
         page.setSpacing(34)
         page.addLayout(self._left(), 1)
         page.addWidget(self._right())
+        area = QScrollArea()
+        area.setObjectName("area")
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setWidget(self.sheet)
+        around = QVBoxLayout(self)
+        around.setContentsMargins(0, 0, 0, 0)
+        around.addWidget(area)
+        self.setMinimumWidth(740)
         self.tray = QSystemTrayIcon(band_icon(), self)
         menu = QMenu()
         menu.addAction("Open Munchi", self.bring)
@@ -202,15 +214,15 @@ class Home(QWidget):
         self.report.setCursor(Qt.PointingHandCursor)
         self.report.clicked.connect(self._save_report)
         side.addWidget(self.report, 0, Qt.AlignLeft)
+        self.report_state = self._label("", "small")
+        self.report_state.hide()
+        side.addWidget(self.report_state)
         self.look = QPushButton(f"Version {version()}. Look for a new one")
         self.look.setObjectName("quiet")
         self.look.setCursor(Qt.PointingHandCursor)
         self.look.clicked.connect(lambda: self._look(asked=True))
         self.look.setVisible(update.possible())
         side.addWidget(self.look, 0, Qt.AlignLeft)
-        self.report_state = self._label("", "small")
-        self.report_state.hide()
-        side.addWidget(self.report_state)
         side.addStretch(1)
         side.addWidget(self._label(
             "While Munchi listens, the sound from your phone goes to Google (with a code, by way of Munchi's server), and so does a picture of the screen when you ask what is on it. It never deletes, pays or types passwords.", "small"))
@@ -272,10 +284,12 @@ class Home(QWidget):
             self._say(problem or "You have the newest version.")
         else:
             self.renew_state.hide()
+        QTimer.singleShot(0, self._fit)
 
     def _say(self, words: str) -> None:
         self.renew_state.setText(words)
         self.renew_state.show()
+        QTimer.singleShot(0, self._fit)
 
     def _update(self) -> None:
         found = self._found
@@ -304,12 +318,14 @@ class Home(QWidget):
             subprocess.Popen(["explorer.exe", "/select,", str(place)])
         self.report_state.setText(words)
         self.report_state.show()
+        QTimer.singleShot(0, self._fit)
 
     def _show_key(self) -> None:
         own, code = self.settings.has("GEMINI_API_KEY"), google.invited(self.settings)
         self.key_state.setText("Your own Google key works and stays on this computer." if own else "Your code works." if code
                                else "Paste the code you were given, such as MUNCHI-7K2P-M9QX. A Google key works here too.")
         self.key.setPlaceholderText("Paste another one to change it" if own or code else "Code or key")
+        QTimer.singleShot(0, self._fit)
 
     def _save_key(self) -> None:
         typed = self.key.text().strip()
@@ -330,6 +346,7 @@ class Home(QWidget):
         self.save.setEnabled(True)
         if problem:
             self.key_state.setText(problem)
+            QTimer.singleShot(0, self._fit)
             return
         kept = {"INVITE_CODE": typed, "GEMINI_API_KEY": ""} if google.tidy_code(typed) else {"GEMINI_API_KEY": typed}
         for name, value in kept.items():
@@ -354,8 +371,20 @@ class Home(QWidget):
         elif event.get("j") is None and event["s"] in ("starting", "idle"):
             self.state.setText("Starting" if event["s"] == "starting" else "Ready")
 
+    def _fit(self) -> None:
+        """Lines come and go, and the window grows with them, as far as the screen allows."""
+        page = self.sheet.layout()
+        page.activate()
+        needed = max(page.totalHeightForWidth(self.width()), page.totalMinimumSize().height())
+        room = self.screen().availableGeometry()
+        frame = self.frameGeometry().height() - self.height()
+        self.resize(self.width(), min(needed, room.height() - frame))
+        if self.frameGeometry().bottom() > room.bottom():
+            self.move(self.x(), max(room.top(), room.bottom() - self.frameGeometry().height()))
+
     def bring(self) -> None:
         self.show()
+        QTimer.singleShot(0, self._fit)
         self.raise_()
         self.activateWindow()
 

@@ -284,6 +284,8 @@ from munchi import config, host
 from munchi.__main__ import pair_link
 from munchi.bar import Bar
 from munchi.desktop import Desktop
+from PySide6.QtWidgets import QLabel
+from munchi.update import Newer
 from munchi.windows.home import Home
 settings = config.load()
 bar = Bar()
@@ -293,12 +295,22 @@ where, desk = Path(sys.argv[1]), Desktop()
 QTimer.singleShot(1200, lambda: host.save_picture(where / "home 1.png", desk))
 QTimer.singleShot(1500, lambda: (home.tell({"t": "phone", "on": True, "via": "internet"}), home.tell({"t": "model", "part": 0.42})))
 QTimer.singleShot(2400, lambda: host.save_picture(where / "home 2.png", desk))
-QTimer.singleShot(2800, bar.leave)
+def everything():
+    home._looked(Newer("9.9.9", 1, "x"), "")
+    home._save_report()
+def cut():
+    host.save_picture(where / "home 3.png", desk)
+    short = [label.text()[:40] for label in home.findChildren(QLabel) if label.isVisible() and label.wordWrap() and label.height() < label.heightForWidth(label.width())]
+    print("cut off:", short, "size:", home.width(), home.height(), flush=True)
+QTimer.singleShot(2800, everything)
+QTimer.singleShot(5200, cut)
+QTimer.singleShot(5600, bar.leave)
 sys.exit(bar.run([]))
 """
     done = subprocess.run([sys.executable, "-c", code, str(PICTURES)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-1500:]
-    return "shown"
+    assert "cut off: []" in done.stdout, done.stdout[-600:]
+    return done.stdout.strip()
 
 
 @step("the bar")
