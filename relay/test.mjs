@@ -13,6 +13,10 @@ const server = createServer((request, response) => {
   let body = "";
   request.on("data", (d) => (body += d)).on("end", () => {
     seen.push({ path: request.url, key: request.headers["x-goog-api-key"], auth: request.headers.authorization, body });
+    if (JSON.parse(body).stream) {  // an answer that is still being written
+      response.writeHead(200, { "Content-Type": "text/event-stream" }).write('data: {"delta":{"type":"text","text":"first"}}\n\n');
+      return setTimeout(() => response.end('data: {"event_type":"interaction.completed"}\n\n'), 1500);
+    }
     response.writeHead(200, { "Content-Type": "application/json", "x-debug-key": KEY }).end(JSON.stringify({ steps: [], heard: JSON.parse(body).input }));
   });
 });
@@ -54,6 +58,10 @@ const good = await ask("/ai/interactions", post("gemini-3.1-flash-lite"));
 check("a question reaches Google with the key", good.status === 200 && seen[0].key === KEY && JSON.parse(seen[0].body).input === "hello", good.text);
 check("the code itself is not passed on", !seen[0].auth);
 check("Google is told not to keep it", JSON.parse(seen[0].body).store === false);
+const began = Date.now(), writing = await fetch(at + "/ai/interactions", { method: "POST", headers: { Authorization: `Bearer ${CODE}` }, body: JSON.stringify({ model: "gemini-3.5-flash-lite", stream: true }) });
+const pieces = [];
+for await (const piece of writing.body) pieces.push([Date.now() - began, Buffer.from(piece).toString()]);
+check("code arrives while it is being written", pieces[0][0] < 1200 && pieces[0][1].includes("first") && pieces.at(-1)[0] >= 1400 && pieces.at(-1)[1].includes("completed"), JSON.stringify(pieces));
 check("other models are refused", (await ask("/ai/interactions", post("gemini-9-expensive"))).status === 403);
 check("broken words are refused", (await ask("/ai/interactions", { method: "POST", body: "{" })).status === 400);
 check("too much is refused", (await ask("/ai/interactions", { method: "POST", body: "x".repeat(6 * 1024 * 1024 + 1) })).status === 413);
