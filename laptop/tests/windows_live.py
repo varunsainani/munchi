@@ -64,8 +64,9 @@ def _():
 @step("the app list both ways")
 def _():
     from munchi.actions.apps import app_scores
+    from munchi.windows import host as own
 
-    direct, files = host._start_menu(), host._shortcuts()
+    direct, files = own._start_menu(), own._shortcuts()
     assert len(direct) > 30 and len(files) > 10, (len(direct), len(files))
     assert app_scores("the calculator app")[0][1].name == "Calculator" and app_scores("file explorer")[0][1].name == "File Explorer"
     return f"{len(direct)} from Windows, {len(files)} from the shortcuts"
