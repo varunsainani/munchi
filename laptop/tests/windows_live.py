@@ -232,6 +232,45 @@ def _():
     return f"{good} of {len(said)}"
 
 
+@step("code in VS Code")
+def _():
+    """Only the words of the brain are given here. The files, VS Code and Chrome are real."""
+    from munchi.browser import Browser
+    from munchi.runner import Runner
+    from munchi.store import Store
+
+    if host.editor()[0] != "VS Code":
+        raise RuntimeError(f"VS Code isn't here, only {host.editor()[0]}")
+    events, answers = [], ["print('hello')\n", "print('hello')\nprint('bye')\n", "<title>Tea</title><h1>Tea shop</h1>\n"]
+    runner = Runner(config.load(), Store(":memory:"), desk, Browser(), events.append)
+
+    async def write(task, file, old="", on_text=lambda text: None):
+        await asyncio.sleep(1)
+        return answers.pop(0)
+
+    runner.brain.code = write
+    said = []
+
+    async def work():
+        for words, call, front in (
+            ("write a program that says hello", ("write_code", {"task": "say hello", "file": "hello.py"}), "hello.py"), ("also say bye", ("change_code", {"change": "say bye"}), "hello.py"), ("undo that", ("undo_last", {}), "hello.py"),
+            ("write a page about tea", ("write_code", {"task": "tea", "file": "tea.html"}), "tea.html"), ("show it in Chrome", ("run_code", {}), "tea"), ("open a new VS Code window", ("open_app", {"name": "VS Code"}), "visual studio code"),
+        ):
+            began = time.monotonic()
+            await asyncio.wait([runner.begin_calls(words, [call]).task], timeout=60)
+            last = next((e for e in reversed(events) if e["t"] == "result"), {})
+            took = time.monotonic() - began
+            await asyncio.sleep(1)
+            title = desk.active().title if desk.active() else ""
+            said.append(bool(last.get("ok")) and front in title.lower())
+            print("     ", "ok " if said[-1] else "NO ", f"{words} -> {last.get('text')} ({took:.1f}s), in front: {title}", flush=True)
+            host.save_picture(PICTURES / f"code {len(said)}.png", desk)
+
+    asyncio.run(work())
+    assert all(said), f"{sum(said)} of {len(said)}"
+    return f"{len(said)} of {len(said)}"
+
+
 @step("the start window")
 def _():
     import subprocess

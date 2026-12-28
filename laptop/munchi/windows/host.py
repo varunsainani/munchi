@@ -383,7 +383,7 @@ def windows_of(windows: list, app: App) -> list:
     name = re.escape(app.name.lower())
     close = app.name.lower().replace(" ", "")
     return [w for w in windows if (app.file and app.file in w.app.split()) or re.search(rf"\b{name}(?!\w)", w.app) or close in w.app.split()
-            or w.title.lower() == app.name.lower() or re.search(rf"[-–|] {name}$", w.title.lower())]
+            or w.title.lower() == app.name.lower() or re.search(rf"[-–—|] {name}$", w.title.lower())]
 
 
 def start_app(app: App, new: bool = False) -> bool:

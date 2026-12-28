@@ -2,7 +2,7 @@ name: Windows
 on:
   workflow_dispatch:
   push:
-    paths: ["laptop/munchi/windows/**", "laptop/tests/windows_live.py", ".github/workflows/windows.yml"]
+    paths: ["laptop/munchi/windows/**", "laptop/munchi/actions/code.py", "laptop/tests/windows_live.py", ".github/workflows/windows.yml"]
 permissions:
   contents: read
 concurrency:
@@ -28,6 +28,8 @@ jobs:
       - name: Tests
         run: python -m pytest -q -p no:cacheprovider tests
         continue-on-error: true
+      - name: VS Code
+        run: choco install vscode.install -y --no-progress --params "/NoDesktopIcon" | Select-Object -Last 3
       - name: A real desktop
         run: python -u tests/windows_live.py
         env:
