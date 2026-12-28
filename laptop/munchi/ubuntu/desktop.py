@@ -235,6 +235,10 @@ class Desktop:
             window = self._x.create_resource_object("window", wid)
             self._tell(window, "_NET_MOVERESIZE_WINDOW", 0 | (0b0011 << 8) | (2 << 12), x, y)
 
+    def framed(self, wid: int) -> bool:
+        """Start pictures say what they are here, so they are never in the list of windows."""
+        return True
+
     def show_desktop(self, on: bool = True) -> None:
         with self._lock:
             self._tell(self._root, "_NET_SHOWING_DESKTOP", int(on))

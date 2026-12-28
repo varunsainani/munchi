@@ -416,9 +416,18 @@ def _which(name: str) -> dict:
     return {} if name in ("this", "window", "current", "current one") else {"name": name}
 
 
+NEW_ONE = re.compile(r"(?:the |an? )?(?:new|another|second|blank|empty|fresh)(?: (?:blank|empty|new))?(?: (?P<a>(?!tab\b|window\b|document\b)[\w ]+?))?(?: (?:window|document|presentation|spreadsheet|sheet|workbook))?(?: (?:in|of|with) (?P<b>[\w ]+))?", re.I)
+
+
 def _open(m):
     if NEXT_TASK.search(m["name"]):
         return None
+    if (new := NEW_ONE.fullmatch(m["name"].strip())) and (re.search(r"window|document|presentation|sheet|workbook", m["name"]) or not address_for(new["a"] or "")):
+        page = re.search(r"\b(document|presentation|spreadsheet|sheet|workbook)\b", m["name"])
+        usual = {"document": "word", "presentation": "powerpoint"}.get(page[1], "excel") if page else "this"
+        app = re.sub(r"^(?:the|my) ", "", (new["b"] or (new["a"] if new["a"] not in ("presentation", "spreadsheet", "sheet", "workbook") else "") or usual).strip())
+        if not re.search(r"\b(?:tab|page|website|video|song|file|folder|chat|message|email|mail|note)\b", app) and not address_for(app):
+            return "open_app", {"name": app, "new": "yes"}
     name = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:app|application|website|site)$", "", m["name"]).strip()
     if re.search(r"\b(?:file|folder|document|pdf)\b", m["name"]) and name not in ("files", "file manager"):
         return "open_file", {"name": re.sub(r"\b(?:file|folder|document|called|named)\b", "", name).strip() or name}

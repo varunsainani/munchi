@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import re
+import sys
 import time
 import wave
 from datetime import datetime
@@ -22,6 +23,7 @@ import numpy as np
 
 from . import google
 from .actions import Failed, tools
+from .actions.apps import apps_line
 from .config import Settings
 from .rules import LANGUAGE, TRANSLATE
 
@@ -31,7 +33,8 @@ GEMINI = google.HTTP
 GROQ = "https://api.groq.com/openai/v1/chat/completions"
 MODELS = "gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-2.5-flash-lite"
 
-RULES = """You are the brain of Munchi, a voice assistant that operates the user's Ubuntu laptop.
+SYSTEM = "Windows" if sys.platform == "win32" else "Ubuntu"
+RULES = f"You are the brain of Munchi, a voice assistant that operates the user's {SYSTEM} laptop." + """
 Turn the user's spoken request into calls to the given functions, in the order they should happen.
 
 - Speech recognition makes mistakes, especially with names. Use the contact list and common sense to work out what was meant.
@@ -41,6 +44,7 @@ Turn the user's spoken request into calls to the given functions, in the order t
 - "Udhaar" means credit and is often misheard, for example as "a tofer", "a tarford" or "the door". A person, an amount and a word like that mean the ledger.
 - The user speaks in short follow-ups. Use the last commands to work out what "it", "that", "there", "him", "again", "another one" or "the first one" means, and act on it. Do not ask what is already clear.
 - You usually get one chance to answer, so return every call the request needs, not only the first one.
+- For an app, use its name from the list of apps on this laptop. If they name one that is not in the list, pass the name they said. Never swap Word, Excel or PowerPoint for another program yourself: that is taken care of.
 - For websites, give the real address if the name is not a famous one, for example "news.ycombinator.com" for Hacker News.
 - Opening an app or website and then doing something in it are two calls: first open it, then `operate` with the full task. To press one named button use `click`. To say what is on the screen use `read_screen`.
 - If the user asks what they said or what you did in the last minutes, answer from the last commands with `answer`. Use `memory` only for the whole day.
@@ -128,7 +132,7 @@ class Brain:
     def _situation(self) -> str:
         people = ", ".join(c.name for c in self.settings.contacts) or "none saved"
         owner = self.settings.get("OWNER_NAME") or "unknown"
-        return f"Now: {datetime.now():%A %d %B %Y, %I:%M %p}. The user's name: {owner}. Contacts: {people}."
+        return f"Now: {datetime.now():%A %d %B %Y, %I:%M %p}. The user's name: {owner}. Contacts: {people}.{apps_line()}"
 
     def _request(self, words: str, before: str = "") -> str:
         request = f"{self._situation()}{before}\n\nThe laptop heard: {words}"

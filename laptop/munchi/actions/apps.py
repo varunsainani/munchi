@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from pathlib import Path
 
 from rapidfuzz import fuzz
@@ -15,14 +16,30 @@ from ..recent import CHROME_THING, IT, PAGES
 from .core import Failed, action, choice, text
 from .pages import close_page, close_window, is_users_own, show_tab
 
+# Programs for the same thing. Whoever says Word means the one that is there.
+SAME_KIND = (
+    ("word", "libreoffice writer", "wps writer", "wordpad"), ("powerpoint", "libreoffice impress", "wps presentation"), ("excel", "libreoffice calc", "wps spreadsheets"),
+    ("notepad", "text editor"), ("file explorer", "files"), ("paint", "libreoffice draw"),
+)
+
+
+def plain_name(name: str) -> str:
+    """'Microsoft Word 2016', 'MS Word' and 'Word' are the same program."""
+    name = re.sub(r"[^\w+#.&]+", " ", name.lower()).strip()
+    name = re.sub(r"^(?:microsoft office|ms office|microsoft|ms|m s)\s+(?=\w)", "", name)
+    return re.sub(r"\s+(?:20\d\d|365|classic|desktop|64 bit|x64)$", "", name)
+
+
 def app_scores(said: str) -> list[tuple[float, object]]:
-    said = re.sub(r"\b(the|my|app|application|program)\b", " ", said.lower()).strip()
-    said = NICKNAMES.get(said, re.sub(r"\s+", " ", said))
+    said = plain_name(re.sub(r"\b(the|my|app|application|program)\b", " ", said.lower()))
+    said = NICKNAMES.get(said, said)
     scored = []
     for app in installed():
-        name = app.get_name().lower()
+        name = plain_name(app.get_name())
         if name == said:
             score = 100.0
+        elif name.replace(" ", "") == said.replace(" ", ""):
+            score = 99.0
         elif said in name.split() or name in said.split():
             score = 92.0
         else:
@@ -31,8 +48,42 @@ def app_scores(said: str) -> list[tuple[float, object]]:
     return sorted(scored, key=lambda row: -row[0])
 
 
+def is_here(said: str) -> bool:
+    """Whether something with this name, or for the same purpose, can be opened."""
+    return any(score >= 78 for score, _ in app_scores(said)[:1]) or _same_kind(said) is not None
+
+
+def _same_kind(said: str):
+    said = plain_name(said)
+    for kind in SAME_KIND:
+        if said in kind or NICKNAMES.get(said) in kind:
+            for name in kind:
+                if (ranked := app_scores(name)) and ranked[0][0] >= 99:
+                    return ranked[0][1]
+    return None
+
+
 def app_names() -> list[str]:
     return list(dict.fromkeys(app.get_name() for app in installed()))
+
+
+NOT_WORTH_NAMING = re.compile(r"\b(?:help|documentation|manuals?|release notes|website|home ?page|faq|licen[cs]e|repair|troubleshoot\w*|module docs|safe mode|recovery|command prompt for|tools prompt|administrative)\b", re.I)
+
+
+OFTEN_WANTED = re.compile(r"\b(?:word|excel|powerpoint|outlook|onenote|teams|access|publisher|libreoffice|visual studio|code|cursor|notepad|text editor|calculator|files|file explorer|settings|paint|photos|camera|terminal|spotify|vlc|"
+                         r"slack|telegram|whatsapp|discord|zoom|chrome|edge|firefox|steam)\b", re.I)
+
+
+def apps_line() -> str:
+    """The apps on this laptop for the brain, so that it asks for Word only where Word is."""
+    names, length = [], 0
+    for name in sorted(set(app_names()), key=lambda n: (not OFTEN_WANTED.search(n), len(n.split()) > 3, n.lower())):
+        length += len(name) + 2
+        if length > 1800:
+            break
+        if not NOT_WORTH_NAMING.search(name):
+            names.append(name)
+    return f"\nApps on this laptop: {'; '.join(names)}." if names else ""
 
 
 def named_in(words: str):
@@ -47,8 +98,10 @@ async def find_app(ctx, said: str):
     best = [row for row in ranked if row[0] >= 78]
     if not best and (meant := named_in(ctx.said)):  # the action got the name wrong, but the words had it right
         return meant
+    if not best and (similar := _same_kind(said)):
+        return similar
     if not best:
-        raise Failed(f"I can't find an app called {said}.")
+        raise Failed(f"I can't find {said} on this laptop.")
     top = [row for row in best if row[0] >= best[0][0] - 3]
     names = list(dict.fromkeys(app.get_name() for _, app in top))
     if best[0][0] < 100 and len(names) > 1:
@@ -61,40 +114,118 @@ def windows_of(ctx, app) -> list:
     return host.windows_of(ctx.desktop.windows(), app)
 
 
-async def bring_up(ctx, app) -> int:
-    """Opens the app, or brings it forward if it is already open. Returns its window."""
+def app_of(window):
+    """The app a window belongs to."""
+    return next((app for app in installed() if host.windows_of([window], app)), None) if window else None
+
+
+def _front_app(ctx):
+    """The app the user is dealing with. A small box in front of it, such as a tip of the day, has no name of its own."""
+    front, windows = ctx.desktop.active(), ctx.desktop.windows()
+    last = ctx.recent.last("app", "document", "file", windows={w.id for w in windows})
+    near = [w for w in windows if front and front.pid and w.pid == front.pid] + [w for w in windows if last and w.id == last.window] + windows[:1]
+    return next((app for window in [front, *near] if (app := app_of(window))), None)
+
+
+async def bring_up(ctx, app, new: bool = False) -> int:
+    """Opens the app, or brings it forward if it is already open. With `new` it has to be a new window. Returns its window."""
     open_now = [] if app.get_id() in host.BLANK_PAGE else windows_of(ctx, app)
-    if open_now:
-        ctx.desktop.activate(open_now[0].id)
-        await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == open_now[0].id, app.get_name(), 5)
+    if open_now and not new:
+        await _bring(ctx, open_now[0].id, app.get_name())
         return open_now[0].id
     before = {w.id for w in ctx.desktop.windows()}
-    host.start_app(app)
-    fresh = lambda: [w for w in windows_of(ctx, app) if w.id not in before] or [w for w in ctx.desktop.windows() if w.id not in before]  # noqa: E731
-    await ctx.wait_until(fresh, f"{app.get_name()} to open", 40)
-    fresh = fresh()
-    ctx.desktop.activate(fresh[0].id)
-    await ctx.settle(fresh[0].id, app.get_name())
-    return fresh[0].id
+    sure = host.start_app(app, new=True) if new else host.start_app(app)
+    if not open_now:
+        window = await _fresh_window(ctx, app, before)
+        if new and (keys := host.NEW_BY_KEYS.get(getattr(app, "file", ""))):  # its first page shows templates
+            ctx.desktop.keys(keys)
+        return window
+    try:
+        return await _fresh_window(ctx, app, before, 40 if sure else 6)
+    except Failed:
+        await _bring(ctx, open_now[0].id, app.get_name())
+        if keys := host.NEW_BY_KEYS.get(getattr(app, "file", "")):
+            ctx.desktop.keys(keys)
+            return await _fresh_window(ctx, app, before, 15)
+        raise Failed(f"{app.get_name()} opened no second window. The one that was open is in front.") from None
 
 
-@action("Open an app on the laptop, such as Files, Calculator or VS Code. Not for websites.", name=text("the app name"))
-async def open_app(ctx, name: str) -> str:
-    if not any(score >= 78 for score, _ in app_scores(name)[:1]) and not named_in(ctx.said):
+async def _bring(ctx, window: int, name: str) -> None:
+    ctx.desktop.activate(window)
+    await ctx.wait_until(lambda: (a := ctx.desktop.active()) and a.id == window, name, 5)
+
+
+async def _fresh_window(ctx, app, before: set[int], seconds: float = 40) -> int:
+    """The new window that stays. Word, PowerPoint and others first show a picture that goes away again."""
+    until, seen = time.monotonic() + seconds, 0.0
+
+    def fresh() -> list:
+        nonlocal seen
+        new = [w for w in ctx.desktop.windows() if w.id not in before]
+        seen = (seen or time.monotonic()) if new else 0.0
+        waited = time.monotonic() - seen
+        real = [w for w in new if ctx.desktop.framed(w.id)]
+        # Its own window at once. Somebody else's or a bare picture only if nothing better comes.
+        return host.windows_of(real, app) or (real if waited > 1.2 else []) or (new if waited > 6 else [])
+
+    while True:
+        await ctx.wait_until(fresh, f"{app.get_name()} to open", max(until - time.monotonic(), 0.1))
+        window = (fresh() or [None])[0]
+        if window is None:
+            continue
+        ctx.desktop.activate(window.id)
+        if await ctx.settle(window.id, app.get_name()):
+            return window.id
+
+
+WANTS_NEW = re.compile(
+    r"\b(?:new|another|second|blank|empty|fresh|separate)\b(?:[\s,]+(?!tab\b)[\w']+){0,3}?[\s,]+(?:window|document|doc|presentation|spreadsheet|sheet|workbook|page|file|slides?|slide ?show|project)\b|"
+    r"\b(?:new|another|blank|empty|second) (?:one|libre ?office|word|excel|power ?point|writer|calc|impress|vs ?code|terminal|notepad)\b", re.I)
+
+
+@action(
+    "Open an app on the laptop, such as Files, Calculator or VS Code, or bring it forward if it is open. Not for websites.",
+    name=text("the app name. 'this' for the app in front, such as for 'open a new window'"),
+    new=choice("yes", "no", about="yes if they want a new, another, second, blank or empty window, document, presentation or sheet of it", optional=True),
+)
+async def open_app(ctx, name: str, new: str = "no") -> str:
+    another = new == "yes"
+    front = re.fullmatch(rf"{IT}|this|window|this window|(?:the )?(?:current|new|blank) (?:window|app)", name.lower().strip())
+    if not front and not is_here(name) and not named_in(ctx.said):
         from .web import open_chrome_profile, profile_in  # "the cipher window" is a Chrome profile, not an app
 
         if profile := profile_in(name) or profile_in(ctx.said):
             return await open_chrome_profile(ctx, profile)
-    app = await find_app(ctx, name)
-    async with ctx.step(f"Open {app.get_name()}"):
+    app = _front_app(ctx) if front else await find_app(ctx, name)
+    if app is None:
+        raise Failed("I'm not sure which app you mean. Say its name.")
+    if another:
+        app = _that_makes_pages(ctx, app)
+    async with ctx.step(f"Open {'a new window of ' if another else ''}{app.get_name()}"):
         if app.get_id() in host.CHROME_APPS:  # never the user's own window, that one is theirs
             from .web import open_blank
 
+            if another:
+                await open_blank(ctx, window=True)
+                return "A new Chrome window is open"
             return "Chrome is in front" if await open_blank(ctx) else "Chrome is open"
         before = ctx.open_windows()
-        window = await bring_up(ctx, app)
+        window = await bring_up(ctx, app, True) if another else await bring_up(ctx, app)
         ctx.recent.add("app", app.get_name(), window, was_open=window in before)
-    return f"{app.get_name()} is open"
+    if window in before:
+        return f"{app.get_name()} was already open, so I brought it forward"
+    return f"A new {app.get_name()} window is open" if another else f"{app.get_name()} is open"
+
+
+def _that_makes_pages(ctx, app):
+    """'LibreOffice' alone only opens a page to choose from. A blank window of it is one like the open one, or else a text."""
+    if app.get_name() != "LibreOffice":
+        return app
+    parts = [part for part in installed() if part.get_name().startswith("LibreOffice ")]
+    for window in ctx.desktop.windows():
+        if part := next((part for part in parts if host.windows_of([window], part)), None):
+            return part
+    return next((part for part in parts if part.get_name().endswith("Writer")), app)
 
 
 async def pick_window(ctx, name: str):

@@ -98,11 +98,14 @@ def program(name: str) -> str:
                     return path
         except OSError:
             continue
-    places = {"chrome": r"Google\Chrome\Application\chrome.exe", "firefox": r"Mozilla Firefox\firefox.exe"}
+    office = [rf"Microsoft Office\{root}Office{n}\{name}.exe" for root in ("root\\", "") for n in (16, 15, 14)] if name in ("winword", "excel", "powerpnt") else []
+    places = {"chrome": [r"Google\Chrome\Application\chrome.exe"], "firefox": [r"Mozilla Firefox\firefox.exe"], "soffice": [r"LibreOffice\program\soffice.exe"],
+              "code": [r"Microsoft VS Code\Code.exe", r"Programs\Microsoft VS Code\Code.exe"]}
     for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
-        path = Path(os.environ.get(base, "C:\\")) / places.get(name, f"{name}.exe")
-        if path.exists():
-            return str(path)
+        for place in places.get(name) or office or [f"{name}.exe"]:
+            path = Path(os.environ.get(base, "C:\\")) / place
+            if path.exists():
+                return str(path)
     return shutil.which(name) or ""
 
 
@@ -298,6 +301,10 @@ class Desktop:
 
     def hidden(self, wid: int) -> bool:
         return bool(user32.IsIconic(wid))
+
+    def framed(self, wid: int) -> bool:
+        """The picture that Word and others show while they start has no frame, and goes away by itself."""
+        return bool(user32.GetWindowLongPtrW(wid, -16) & (0x00C00000 | 0x00040000))
 
     def show_desktop(self, on: bool = True) -> None:
         self.keys("super+m" if on else "super+shift+m")

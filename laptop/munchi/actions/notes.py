@@ -119,7 +119,7 @@ async def memory(ctx, day: str, about: str = "", only: str = "everything") -> st
 
 
 @action(
-    "Write a letter, application or document and open it in LibreOffice Writer. For something short to remember use `note`.",
+    "Write a letter, application or document and open it in Word or whatever writes documents here. It opens that program by itself. For something short to remember use `note`.",
     title=text("a short title"), body=text("the full text, with blank lines between paragraphs, containing only facts the user said"),
 )
 async def write_document(ctx, title: str, body: str) -> str:

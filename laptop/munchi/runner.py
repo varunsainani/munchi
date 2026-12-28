@@ -107,16 +107,19 @@ class Context:
                 self.note(f"Still waiting for {what}")
             await asyncio.sleep(0.12)
 
-    async def settle(self, window: int, what: str, seconds: float = 20) -> None:
-        """Waits until an app really answers, not just until its window is visible."""
+    async def settle(self, window: int, what: str, seconds: float = 20) -> bool:
+        """Waits until an app really answers, not just until its window is visible. False if the window is gone."""
         until, calm = time.monotonic() + seconds, 0
         while calm < 3:
+            if window not in self.open_windows() and not ((front := self.desktop.active()) and front.id == window):
+                return False
             if time.monotonic() > until:
                 raise Failed(f"{what} opened, but it isn't answering.")
             began = time.monotonic()
             answered = await asyncio.to_thread(self.desktop.answers, window)
             calm = calm + 1 if answered and time.monotonic() - began < 0.1 else 0
             await asyncio.sleep(0.12)
+        return True
 
     async def send_once(self, send: Callable[[], Awaitable]):
         """Retries only when it is certain that nothing was sent."""
@@ -382,7 +385,7 @@ class Runner:
             if why := not_ours(job.words):
                 raise Failed(why)
             job.by_brain = True
-            return self._checked(in_order(job.given, job.words), job.words)
+            return self._checked(in_order(as_meant(job.given, job.words), job.words), job.words)
         found = self._read(job.words)
         if not found and (why := not_ours(job.words)):
             raise Failed(why)
@@ -397,9 +400,9 @@ class Runner:
         """The instant rules only read words. If they point at an app that isn't there, the brain should have a look."""
         if not self.brain.ready or not self.desktop:
             return True
-        from .actions.apps import app_scores
+        from .actions.apps import is_here
 
-        return all(app_scores(args["name"])[0][0] >= 78 for name, args in calls if name == "open_app")
+        return all(args["name"] == "this" or is_here(args["name"]) for name, args in calls if name == "open_app")
 
     def windows_now(self) -> str:
         """The open windows in a few words, so "that tab" and "the one on the left" have a meaning."""
@@ -422,7 +425,7 @@ class Runner:
 
     async def _ask_brain(self, job: Job, audio=None) -> list[tuple[str, dict]]:
         calls = await self.brain.think(job.words, audio, self.situation(job.words))
-        return self._checked(calls, job.words)
+        return self._checked(as_meant(calls, job.words), job.words)
 
     def _checked(self, calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
         return [(name, {**args, "to": self._not_guessed(str(args["to"]), words)} if args.get("to") else args) for name, args in calls]
@@ -510,6 +513,19 @@ class Runner:
 
 
 OPENS = ("open_website", "search", "search_site", "play_video", "play_more", "open_app", "open_chrome_profile", "open_file", "open_again")
+
+
+def as_meant(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
+    """Brains often answer "open a new blank window" with the window that is open already, or with a tab."""
+    from .actions.apps import WANTS_NEW
+
+    opens = [args for name, args in calls if name == "open_app"]
+    if WANTS_NEW.search(words):
+        if not opens and not re.search(r"\btab\b", words, re.I):
+            calls = [("open_app", {"name": "this", "new": "yes"}) if call == ("shortcut", {"what": "new_tab"}) else call for call in calls]
+        elif len(opens) == 1 and len(calls) == 1:
+            calls = [("open_app", {**opens[0], "new": "yes"})]
+    return calls
 
 
 def in_order(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:

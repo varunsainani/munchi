@@ -140,7 +140,7 @@ async def test_the_second_half_of_a_request_is_not_forgotten(app, monkeypatch):
     monkeypatch.setattr(apps, "find_app", lambda ctx, name: _calculator())
     brain_says(app, [("open_app", {"name": "calculator"})], [("operate", {"goal": "work out 45 times 12"})], [("finished", {"result": "45 times 12 is 540"})])
     ok, text = await say(app, "get the calculator up and work out 45 times 12 for the class")
-    assert ok and text == "Calculator is open. 45 times 12 is 540"
+    assert ok and text == "Calculator was already open, so I brought it forward. 45 times 12 is 540"
 
 
 async def _calculator():

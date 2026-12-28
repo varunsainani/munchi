@@ -20,6 +20,7 @@ import websockets
 
 from . import google
 from .actions import tools
+from .actions.apps import apps_line
 from .brain import RULES, _clean
 from .config import Settings
 from .hear import RATE, to_float
@@ -226,7 +227,7 @@ class LiveEar:
         functions = [{"name": t["name"], "description": t["description"], "parameters": t["parameters"], "behavior": "NON_BLOCKING"} for t in tools()]
         return {
             "model": f"models/{self.settings.get('LIVE_MODEL', MODEL)}", "generationConfig": {"responseModalities": ["AUDIO"]},
-            "systemInstruction": {"parts": [{"text": RULES + LISTENING + self.situation()}]},
+            "systemInstruction": {"parts": [{"text": RULES + LISTENING + apps_line() + self.situation()}]},
             "tools": [{"functionDeclarations": [*functions, *({**extra, "behavior": "NON_BLOCKING"} for extra in (CHOOSE, REST))]}],
             "inputAudioTranscription": {"customVocabulary": self.words[:100]} if self.words else {}, "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": {"handle": self._handle} if self._handle else {},

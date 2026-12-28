@@ -174,17 +174,17 @@ async def own_window(ctx, page: Thing) -> Window:
     return window
 
 
-async def open_blank(ctx, profile: str = "", tab: bool = False) -> bool:
-    """Chrome, ready for the next page. With `tab`, a new tab if Munchi's window is open. True if it was only brought forward."""
+async def open_blank(ctx, profile: str = "", tab: bool = False, window: bool = False) -> bool:
+    """Chrome, ready for the next page. With `tab`, a new tab if Munchi's window is open, with `window` always a new window. True if it was only brought forward."""
     chosen = await pick_profile(ctx, usual(ctx, profile)) if usual(ctx, profile) else None
-    home = _home(ctx, chosen)
+    home = _home(ctx, chosen) if not window else 0
     if home and not tab:
         ctx.desktop.activate(home)
         return True
-    window = await _new_tab(ctx, home, chosen) if home else None
-    if window is None:
-        window = await open_in_profile(ctx, chosen) if chosen else await ctx.browser.show(ctx, "https://www.google.com/", fresh=True)
-    remember(ctx, "site", "New tab", window, chosen, url="chrome://newtab", blank=True)
+    shown = await _new_tab(ctx, home, chosen) if home else None
+    if shown is None:
+        shown = await open_in_profile(ctx, chosen) if chosen else await ctx.browser.show(ctx, "https://www.google.com/", fresh=True)
+    remember(ctx, "site", "New tab", shown, chosen, url="chrome://newtab", blank=True)
     return False
 
 

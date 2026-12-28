@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -227,8 +228,9 @@ def installed() -> list[Gio.DesktopAppInfo]:
 
 
 def windows_of(windows: list, app: Gio.DesktopAppInfo) -> list:
-    marks = {(app.get_startup_wm_class() or "").lower(), Path(app.get_id() or "").stem.lower(),
-             Path(app.get_executable() or "").name.lower(), app.get_name().lower()} - {"", "env", "flatpak", "snap", "sh", "bash"}
+    own = {(app.get_startup_wm_class() or "").lower()} - {""}
+    # Writer, Calc and Impress are all started by the same file, so the file only counts if the app doesn't say what its windows are called.
+    marks = {*(own or {Path(app.get_executable() or "").name.lower()}), Path(app.get_id() or "").stem.lower(), app.get_name().lower()} - {"", "env", "flatpak", "snap", "sh", "bash"}
     return [w for w in windows if any(m in w.app.split() or m == w.app for m in marks)]
 
 
@@ -237,8 +239,25 @@ CHROME_APPS = ("google-chrome.desktop", "com.google.Chrome.desktop")
 BLANK_PAGE = {"org.gnome.TextEditor.desktop": ("gnome-text-editor", "--standalone")}
 
 
-def start_app(app: Gio.DesktopAppInfo) -> None:
-    launch(*(BLANK_PAGE.get(app.get_id()) or ("gio", "launch", app.get_filename())))
+NEW_BY_KEYS: dict[str, str] = {}
+NEW_WINDOW = ("newdocument", "newwindow", "newemptywindow")
+
+
+def _new_window(app: Gio.DesktopAppInfo) -> list[str]:
+    """What the app itself offers for a new window, the entry one sees after a right click on its picture."""
+    action = next((name for name in app.list_actions() if re.sub(r"[\W_]", "", name).lower() in NEW_WINDOW), None)
+    if not action:
+        return []
+    entry = GLib.KeyFile()
+    entry.load_from_file(app.get_filename(), GLib.KeyFileFlags.NONE)
+    return [part for part in shlex.split(entry.get_string(f"Desktop Action {action}", "Exec")) if not re.fullmatch(r"%\w", part)]
+
+
+def start_app(app: Gio.DesktopAppInfo, new: bool = False) -> bool:
+    """Starts it. With `new`, False means that it may only have brought its old window forward."""
+    command = BLANK_PAGE.get(app.get_id()) or (_new_window(app) if new else None)
+    launch(*(command or ("gio", "launch", app.get_filename())))
+    return bool(command)
 
 
 def writer() -> str:

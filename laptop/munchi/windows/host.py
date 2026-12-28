@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import io
-import json
+import logging
 import os
 import re
 import threading
@@ -18,6 +18,8 @@ from pathlib import Path
 
 from ..refused import Refused
 from .desktop import launch, program, run, user32
+
+log = logging.getLogger("munchi.windows")
 
 ACCENTS = ("orange", "blue", "purple", "red", "green")
 CHROME_DATA = Path(os.environ.get("LOCALAPPDATA", "C:\\")) / "Google/Chrome/User Data"
@@ -282,6 +284,11 @@ NICKNAMES = {
 }
 CHROME_APPS = ("Chrome",)
 BLANK_PAGE: dict[str, tuple] = {}
+# Programs that are found even if the Start menu doesn't tell, by the name of their file.
+BY_FILE = {"winword": "Word", "powerpnt": "PowerPoint", "excel": "Excel", "code": "Visual Studio Code", "soffice": "LibreOffice"}
+# How they start with an empty page. Without this Word and PowerPoint show a page of templates, where nobody can type.
+EMPTY = {"winword": ("/w",), "powerpnt": ("/B",), "code": ("--new-window",)}
+NEW_BY_KEYS = {"excel": "ctrl+n"}
 
 
 @dataclass(frozen=True)
@@ -295,39 +302,103 @@ class App:
     def get_id(self) -> str:
         return self.id
 
+    @property
+    def file(self) -> str:
+        """The name of its program file, such as winword. Empty if Windows doesn't say."""
+        found = re.search(r"([^\\/.]+)\.exe(?:\.\d+)?$", self.id, re.I)
+        return found[1].lower() if found else next((file for file, name in BY_FILE.items() if name == self.name), "")
+
 
 _apps: tuple[float, list[App]] = (0.0, [])
+_looking = threading.Lock()
 
 
-def installed() -> list[App]:
-    """Everything in the Start menu. Asking takes a second, so the answer is kept for a while."""
-    global _apps
-    if not _apps[1] or time.monotonic() - _apps[0] > 600:
+def _start_menu() -> dict[str, str]:
+    """The list behind the Start menu, asked for directly. In a thread of its own, because Windows ties such a question to its thread."""
+    found: dict[str, str] = {}
+
+    def ask():
+        import comtypes
+        import comtypes.client
+
         try:
-            rows = json.loads(_powershell("Get-StartApps | ConvertTo-Json -Compress", 25) or "[]")
-        except (RuntimeError, ValueError):
-            rows = []
-        rows = [rows] if isinstance(rows, dict) else rows
-        known = {r["Name"]: App(r["Name"], r["AppID"]) for r in rows if r.get("Name") and not re.search(r"uninstall|readme|https?:", f"{r['Name']} {r['AppID']}", re.I)}
+            comtypes.CoInitializeEx(2)
+        except OSError:
+            pass  # this thread is ready already
+        rows = comtypes.client.CreateObject("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
+        for n in range(rows.Count):
+            row = rows.Item(n)
+            found[str(row.Name)] = str(row.Path)
+
+    def safely():
+        try:
+            ask()
+        except Exception as error:  # noqa: BLE001  there is a second way
+            log.warning("Windows didn't give its list of apps: %s", type(error).__name__)
+
+    asking = threading.Thread(target=safely, daemon=True)
+    asking.start()
+    asking.join(15)
+    return dict(found)
+
+
+def _shortcuts() -> dict[str, str]:
+    """The same from the shortcuts on the disk."""
+    menus = [Path(os.environ.get(base, "C:\\")) / r"Microsoft\Windows\Start Menu\Programs" for base in ("PROGRAMDATA", "APPDATA")]
+    return {file.stem: str(file) for menu in menus if menu.exists() for file in menu.rglob("*.lnk")}
+
+
+def _look() -> list[App]:
+    global _apps
+    with _looking:
+        began, how = time.monotonic(), "Windows"
+        rows = _start_menu()
+        if len(rows) < 8:
+            rows, how = {**_shortcuts(), **rows}, "the shortcuts"
+        known = {name: App(name, where) for name, where in rows.items() if name and not re.search(r"uninstall|readme|https?:", f"{name} {where}", re.I)}
         known.setdefault("File Explorer", App("File Explorer", "Microsoft.Windows.Explorer"))
         known.setdefault("Settings", App("Settings", "ms-settings:"))
         if program("chrome"):
             known.setdefault("Google Chrome", App("Google Chrome", "Chrome"))
+        files = {app.file for app in known.values()}
+        for file, name in BY_FILE.items():
+            if file not in files and (path := program(file)):
+                known.setdefault(name, App(name, path))
         _apps = (time.monotonic(), list(known.values()))
+        log.info("found %s apps through %s in %.1f s, among them: %s", len(known), how, time.monotonic() - began,
+                 ", ".join(name for file, name in BY_FILE.items() if any(app.file == file for app in known.values())) or "no Office and no VS Code")
+        return _apps[1]
+
+
+def installed() -> list[App]:
+    """Every app. Looking again happens on the side, so nobody has to wait for it."""
+    if not _apps[1]:
+        return _look()
+    if time.monotonic() - _apps[0] > 600 and not _looking.locked():
+        threading.Thread(target=_look, daemon=True).start()
     return _apps[1]
 
 
 def windows_of(windows: list, app: App) -> list:
-    name = app.name.lower()
-    close = name.replace(" ", "")
-    return [w for w in windows if name in w.app or close in w.app.split() or w.title.lower() == name or re.search(rf"[-–|] {re.escape(name)}$", w.title.lower())]
+    name = re.escape(app.name.lower())
+    close = app.name.lower().replace(" ", "")
+    return [w for w in windows if (app.file and app.file in w.app.split()) or re.search(rf"\b{name}(?!\w)", w.app) or close in w.app.split()
+            or w.title.lower() == app.name.lower() or re.search(rf"[-–|] {name}$", w.title.lower())]
 
 
-def start_app(app: App) -> None:
-    if app.id.startswith("ms-settings:"):
+def start_app(app: App, new: bool = False) -> bool:
+    """Starts it, with an empty page where that is possible. With `new`, False means that it may only have brought its old window forward."""
+    path = program(app.file) if app.file in EMPTY else ""
+    if path:
+        launch(path, *(EMPTY[app.file] if new or app.file != "code" else ()))
+        return True
+    if app.id.startswith("ms-settings:") or app.id.lower().endswith(".lnk"):
         os.startfile(app.id)
+    elif Path(app.id).is_absolute() and Path(app.id).exists():
+        launch(app.id)
     else:
         launch("explorer.exe", rf"shell:AppsFolder\{app.id}")
+    return False
 
 
 def writer() -> str:
