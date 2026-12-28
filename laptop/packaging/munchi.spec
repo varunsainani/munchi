@@ -5,8 +5,9 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 here = Path(SPECPATH).parent
 datas = [(str(here / "munchi/fonts"), "munchi/fonts")]
-if (here / "munchi/relay.txt").exists():
-    datas.append((str(here / "munchi/relay.txt"), "munchi"))
+for note in ("relay.txt", "build.txt"):  # the server's address and the number of this installer
+    if (here / "munchi" / note).exists():
+        datas.append((str(here / "munchi" / note), "munchi"))
 binaries, hidden = [], [m for m in collect_submodules("munchi") if not m.startswith("munchi.ubuntu")]
 for package in ("sherpa_onnx", "winrt", "pycaw", "comtypes"):
     more = collect_all(package)

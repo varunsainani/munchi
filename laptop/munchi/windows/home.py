@@ -6,6 +6,7 @@ afterwards. The small red band next to the clock brings it back.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -173,6 +174,14 @@ class Home(QWidget):
         self.auto.setChecked(starts_with_windows())
         self.auto.toggled.connect(start_with_windows)
         side.addWidget(self.auto)
+        self.report = QPushButton("Something doesn't work? Save a report")
+        self.report.setObjectName("quiet")
+        self.report.setCursor(Qt.PointingHandCursor)
+        self.report.clicked.connect(self._save_report)
+        side.addWidget(self.report, 0, Qt.AlignLeft)
+        self.report_state = self._label("", "small")
+        self.report_state.hide()
+        side.addWidget(self.report_state)
         side.addStretch(1)
         side.addWidget(self._label(
             "While Munchi listens, the sound from your phone goes to Google (with a code, by way of Munchi's server), and so does a picture of the screen when you ask what is on it. It never deletes, pays or types passwords.", "small"))
@@ -203,6 +212,19 @@ class Home(QWidget):
         for name in ("CHROME_PROFILE", "HANDS_PROFILES"):
             self.settings.values[name] = label
             config.save_value(name, label)
+
+    def _save_report(self) -> None:
+        from ..report import save
+
+        try:
+            place = save()
+        except OSError as error:
+            words = f"The report could not be saved: {error.strerror or type(error).__name__}"
+        else:
+            words = "“Munchi report” is on your desktop. Send it to the person who gave you Munchi. Messages, addresses and keys are left out."
+            subprocess.Popen(["explorer.exe", "/select,", str(place)])
+        self.report_state.setText(words)
+        self.report_state.show()
 
     def _show_key(self) -> None:
         own, code = self.settings.has("GEMINI_API_KEY"), google.invited(self.settings)

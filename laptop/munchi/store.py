@@ -43,6 +43,9 @@ class Store:
             "SELECT * FROM tasks WHERE at >= ? AND at < ? ORDER BY at", (start.timestamp(), end.timestamp())
         ).fetchall()
 
+    def latest(self, limit: int = 40) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM tasks ORDER BY at DESC, id DESC LIMIT ?", (limit,)).fetchall()
+
     def recent(self, limit: int = 30) -> list[dict]:
         rows = self.db.execute("SELECT * FROM tasks ORDER BY at DESC LIMIT ?", (limit,)).fetchall()
         return [{"at": int(r["at"] * 1000), "heard": r["heard"], "ok": bool(r["ok"]), "result": r["result"]} for r in rows]

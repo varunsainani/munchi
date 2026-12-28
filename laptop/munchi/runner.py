@@ -505,6 +505,7 @@ class Runner:
             if calls:
                 self._last_failed = (words, calls)
         job.ok, job.result = ok, result
+        log.info("%s in %.1f s by %s: %s", "done" if ok else "NOT DONE", time.monotonic() - began, ", ".join(dict.fromkeys(call for call, _ in calls)) or "nobody", result[:200].replace("\n", " "))
         self.recent.said(words, result, ok)
         self.jobs.pop(job.id, None)
         await self._tell_others()

@@ -21,7 +21,7 @@ desk, log = Desktop(), config.DATA_DIR / "munchi.log"
 async def main() -> int:
     subprocess.Popen([program])
     until = time.monotonic() + 60
-    while not (log.exists() and "ready" in log.read_text("utf-8", "replace").replace("USB path ready", "")):
+    while not (log.exists() and "ready: Munchi" in log.read_text("utf-8", "replace")):
         if time.monotonic() > until:
             print("it did not get ready:\n", log.read_text("utf-8", "replace")[-3000:] if log.exists() else "no log at all")
             return 1

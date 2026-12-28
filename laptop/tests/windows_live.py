@@ -61,6 +61,25 @@ def _():
     return len(apps), sorted(a.name for a in apps)[:60]
 
 
+@step("the app list both ways")
+def _():
+    from munchi.actions.apps import app_scores
+
+    direct, files = host._start_menu(), host._shortcuts()
+    assert len(direct) > 30 and len(files) > 10, (len(direct), len(files))
+    assert app_scores("the calculator app")[0][1].name == "Calculator" and app_scores("file explorer")[0][1].name == "File Explorer"
+    return f"{len(direct)} from Windows, {len(files)} from the shortcuts"
+
+
+@step("the report")
+def _():
+    from munchi import report
+
+    words = report.text()
+    assert "Notepad" in words and "Apps it can open" in words
+    return report.save(), len(words)
+
+
 @step("notepad: open, write, read back, move")
 def _():
     launch("notepad.exe")

@@ -25,8 +25,9 @@ jobs:
           cache: pip
           cache-dependency-path: laptop/pyproject.toml
       - run: pip install -q ".[dev]" pyinstaller && pip uninstall -q -y munchi
-      - name: The relay's address goes inside
+      - name: The relay's address and the version go inside
         run: |
+          [IO.File]::WriteAllText("$pwd\munchi\build.txt", "0.1.${{ github.run_number }}")
           if ($env:RELAY_URL) { [IO.File]::WriteAllText("$pwd\munchi\relay.txt", $env:RELAY_URL) } else { Write-Host "no relay address is set, so phones only work by cable" }
         env:
           RELAY_URL: ${{ secrets.RELAY_URL }}

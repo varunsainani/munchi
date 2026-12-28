@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from . import __version__, host
+from . import host
 from .actions.apps import app_names
 from .actions.core import Failed, check_args
 from .actions.pages import keep_addresses_ready
@@ -29,6 +29,7 @@ from .live import ANSWER_SECONDS, LiveEar, Turns
 from .online_ears import OnlineEars
 from .profiles import profiles
 from .rules import keep_back, only_a_scrap, patience, tidy
+from .report import version
 from .runner import STOP_WORDS, TRY_AGAIN, Runner
 from .store import Store
 
@@ -78,7 +79,7 @@ class Munchi:
         if not self.ear.can_read:
             self._background(self._bring_model())
         self._background(watch_requests(self.settings))
-        log.info("ready")
+        log.info("ready: Munchi %s on %s", version(), platform.platform())
         try:
             await asyncio.gather(link, self._post(), self._alarms(), self._watch_mouse(), keep_addresses_ready(OFTEN_NEEDED))
         finally:
@@ -98,7 +99,7 @@ class Munchi:
         if not self.link.connected or not self.ear:
             return
         self.emit({
-            "t": "welcome", "laptop": platform.node(), "version": __version__, "via": self.link.via,
+            "t": "welcome", "laptop": platform.node(), "version": version(), "via": self.link.via,
             "brain": self.runner.brain.ready,
             "whatsapp": self.settings.has("WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID"),
             "email": self.settings.has("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),

@@ -9,6 +9,7 @@ munchi key        add a key safely: gemini, groq, whatsapp, email or name
 munchi invite     make a code for a friend, so they need no key: munchi invite "Zohaib"
 munchi check      see what is set up
 munchi ready      run this just before you present
+munchi report     save a file that says what went wrong, to send to somebody
 munchi try "..."  run one command without the phone"""
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ def main() -> None:
 
         return serve()
     parser = argparse.ArgumentParser(prog="munchi", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "invite", "check", "ready", "try"])
+    parser.add_argument("what", nargs="?", default="run", choices=["run", "mic", "pair", "phone", "chrome", "my-chrome", "contact", "key", "invite", "check", "ready", "report", "try"])
     parser.add_argument("words", nargs="*")
     parser.add_argument("--quiet", action="store_true", help="on Windows: start next to the clock, without opening the window")
     parser.add_argument("--no-bar", action="store_true", help="run without the bar on screen")
@@ -51,7 +52,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = config.load()
     {"run": lambda: run(settings, not args.no_bar, quiet=args.quiet), "mic": laptop_mic, "pair": lambda: pair(settings, args.new_key), "phone": lambda: phone(settings),
-     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words), "invite": lambda: invite(args.words),
+     "chrome": chrome, "my-chrome": lambda: my_chrome(args.words), "contact": lambda: contact(args), "check": lambda: check(settings), "ready": lambda: ready(settings), "key": lambda: key(args.words), "report": report_problem, "invite": lambda: invite(args.words),
      "try": lambda: run(settings, not args.no_bar, " ".join(args.words))}[args.what]()
 
 
@@ -284,6 +285,12 @@ def ready(settings) -> None:
     from .ready import report
 
     sys.exit(0 if asyncio.run(report(settings)) else 1)
+
+
+def report_problem() -> None:
+    from .report import save
+
+    print(f"Saved: {save()}\nRead it before you send it to somebody. Messages, addresses and keys are left out.")
 
 
 def guard() -> None:

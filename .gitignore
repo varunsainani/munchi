@@ -35,6 +35,7 @@ captures/
 *.apk
 .idea/
 laptop/munchi/relay.txt
+laptop/munchi/build.txt
 laptop/build/
 laptop/dist/
 Munchi-Setup.exe
