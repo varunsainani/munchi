@@ -55,6 +55,8 @@ Run `Munchi-Setup.exe`. It needs no administrator. Munchi's window then shows th
 
 If something doesn't work, press "Something doesn't work? Save a report" in that window (`munchi report` on Ubuntu). It puts a text file on the desktop with the apps Munchi found and how the last tasks ended. Messages, addresses, numbers and keys are left out, and nothing is sent by itself.
 
+**New versions.** Munchi looks at the website after it starts and every six hours. If there is a newer version, its window shows a button, "Update to version ...". One press fetches it, checks it, installs it and brings Munchi back. The code, the pairing and the settings stay. What the website says is signed (`laptop/munchi/update.py`), and the key for that is only on the publisher's computer, in `~/.config/munchi/update-signing.key`. Keep a copy: without it, installed programs accept no more updates.
+
 GitHub builds the installer (`.github/workflows/installer.yml`), installs it on a real Windows computer, starts it like a new user would and speaks to it like a phone. `.github/workflows/windows.yml` runs every test there and works on the real desktop: Notepad, Chrome, tabs, theme, the bar.
 
 Not there yet on Windows: the accent colour, the night light and `munchi mic`.

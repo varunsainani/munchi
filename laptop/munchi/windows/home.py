@@ -13,12 +13,13 @@ import webbrowser
 import winreg
 
 import qrcode
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget
 
-from .. import config, google
+from .. import config, google, update
 from ..profiles import profiles
+from ..report import version
 from .desktop import program
 from .text import _families
 
@@ -39,6 +40,9 @@ QLineEdit:focus, QComboBox:focus {{ border-color: {MARIGOLD}; }}
 QPushButton {{ background: {INDIGO}; color: {COTTON}; border: none; border-radius: 10px; padding: 10px 18px; font-family: 'Anek Latin'; font-size: 15px; font-weight: 600; }}
 QPushButton:hover {{ background: {MADDER}; }}
 QPushButton:focus {{ outline: none; border: 2px solid {MARIGOLD}; }}
+QPushButton#update {{ background: {MARIGOLD}; color: {INK}; }}
+QPushButton#update:hover {{ background: {PISTA}; }}
+QPushButton:disabled {{ background: {COTTON}; color: {INK}; border: 2px dashed {MARIGOLD}; }}
 QPushButton#quiet {{ background: transparent; color: {MADDER}; text-decoration: underline; padding: 6px 0; }}
 QCheckBox {{ color: {INK}; font-family: 'Anek Latin'; font-size: 15px; spacing: 10px; }}
 """
@@ -99,6 +103,8 @@ def start_with_windows(on: bool) -> None:
 class Home(QWidget):
     told = Signal(dict)
     checked = Signal(str, str)
+    newer = Signal(object, str)  # the version that was found, or what went wrong
+    fetched = Signal(float)
 
     def __init__(self, settings, pair_link, leave):
         super().__init__(None)
@@ -110,6 +116,8 @@ class Home(QWidget):
         self.setStyleSheet(LOOK)
         self.told.connect(self._hear)
         self.checked.connect(self._key_checked)
+        self.newer.connect(self._looked)
+        self.fetched.connect(lambda part: self.renew.setText(f"Fetching the new version: {round(part * 100)}%"))
         page = QHBoxLayout(self)
         page.setContentsMargins(34, 28, 34, 28)
         page.setSpacing(34)
@@ -125,6 +133,12 @@ class Home(QWidget):
         self.tray.activated.connect(lambda why: self.bring() if why == QSystemTrayIcon.Trigger else None)
         self.tray.show()
         self._show_key()
+        self._found, self._asked, self._told_about = None, False, ""
+        self._clock = QTimer(self)
+        self._clock.timeout.connect(self._look)
+        if update.possible():
+            self._clock.start(update.EVERY * 1000)
+            QTimer.singleShot(4000, self._look)
 
     # What is on it
 
@@ -139,6 +153,15 @@ class Home(QWidget):
         side.setSpacing(10)
         side.addWidget(self._label("Munchi", "name"))
         side.addWidget(self._label("Speak into your phone. This computer does it."))
+        self.renew = QPushButton()
+        self.renew.setObjectName("update")
+        self.renew.setCursor(Qt.PointingHandCursor)
+        self.renew.clicked.connect(self._update)
+        self.renew.hide()
+        side.addWidget(self.renew)
+        self.renew_state = self._label("", "small")
+        self.renew_state.hide()
+        side.addWidget(self.renew_state)
         side.addSpacing(10)
         side.addWidget(self._label("Your invite code", "head"))
         self.key_state = self._label("")
@@ -179,6 +202,12 @@ class Home(QWidget):
         self.report.setCursor(Qt.PointingHandCursor)
         self.report.clicked.connect(self._save_report)
         side.addWidget(self.report, 0, Qt.AlignLeft)
+        self.look = QPushButton(f"Version {version()}. Look for a new one")
+        self.look.setObjectName("quiet")
+        self.look.setCursor(Qt.PointingHandCursor)
+        self.look.clicked.connect(lambda: self._look(asked=True))
+        self.look.setVisible(update.possible())
+        side.addWidget(self.look, 0, Qt.AlignLeft)
         self.report_state = self._label("", "small")
         self.report_state.hide()
         side.addWidget(self.report_state)
@@ -212,6 +241,56 @@ class Home(QWidget):
         for name in ("CHROME_PROFILE", "HANDS_PROFILES"):
             self.settings.values[name] = label
             config.save_value(name, label)
+
+    # New versions
+
+    def _look(self, asked: bool = False) -> None:
+        if self.renew.isVisible() and not self.renew.isEnabled():
+            return  # one is on its way
+        self._asked = asked
+
+        def work():
+            try:
+                update.tidy()
+                self.newer.emit(update.look(), "")
+            except update.NoUpdate as problem:
+                self.newer.emit(None, str(problem))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _looked(self, found, problem: str) -> None:
+        self._found = found or (self._found if problem else None)
+        self.renew.setEnabled(True)
+        self.renew.setVisible(bool(self._found))
+        if self._found:
+            self.renew.setText(f"Update to version {self._found.version}")
+            self._say("A new version is here. Your code and your phone stay as they are." if not problem else problem)
+            if self._told_about != self._found.version and not self.isVisible():
+                self.tray.showMessage("Munchi", f"Version {self._found.version} is here. Open Munchi to update.", band_icon())
+            self._told_about = self._found.version
+        elif self._asked:
+            self._say(problem or "You have the newest version.")
+        else:
+            self.renew_state.hide()
+
+    def _say(self, words: str) -> None:
+        self.renew_state.setText(words)
+        self.renew_state.show()
+
+    def _update(self) -> None:
+        found = self._found
+        self.renew.setEnabled(False)
+        self._say("Munchi closes for a moment and comes back by itself.")
+
+        def work():
+            try:
+                update.install(update.fetch(found, self.fetched.emit))
+            except (update.NoUpdate, OSError) as problem:
+                self.newer.emit(None, str(problem) if isinstance(problem, update.NoUpdate) else "The new version could not be started. Try again in a moment.")
+            else:
+                self.leave()
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _save_report(self) -> None:
         from ..report import save

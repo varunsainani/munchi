@@ -39,5 +39,6 @@ laptop/munchi/build.txt
 laptop/build/
 laptop/dist/
 Munchi-Setup.exe
+Munchi-Setup.version
 site/dist/
 site/.wrangler/

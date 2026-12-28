@@ -2,7 +2,7 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    paths: ["laptop/packaging/**", "laptop/tests/windows_packed.py", "laptop/tests/office_lookalikes.ps1", "laptop/munchi/windows/**", "laptop/munchi/actions/apps.py", ".github/workflows/installer.yml"]
+    paths: ["laptop/packaging/**", "laptop/tests/windows_packed.py", "laptop/tests/office_lookalikes.ps1", "laptop/munchi/windows/**", "laptop/munchi/actions/apps.py", "laptop/munchi/update.py", ".github/workflows/installer.yml"]
 permissions:
   contents: read
 concurrency:
@@ -36,6 +36,7 @@ jobs:
         run: |
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.1.${{ github.run_number }}" packaging\munchi.iss
+          [IO.File]::WriteAllText("$pwd\dist\Munchi-Setup.version", "0.1.${{ github.run_number }}")
           Get-ChildItem dist\*.exe | ForEach-Object { "{0} {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
       - name: Programs that start like Word, PowerPoint and Excel
         shell: powershell
@@ -68,5 +69,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Munchi-Setup
-          path: laptop/dist/Munchi-Setup.exe
+          path: |
+            laptop/dist/Munchi-Setup.exe
+            laptop/dist/Munchi-Setup.version
           retention-days: 14
