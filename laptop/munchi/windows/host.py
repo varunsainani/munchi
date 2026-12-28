@@ -401,6 +401,13 @@ def start_app(app: App, new: bool = False) -> bool:
     return False
 
 
+def editor() -> tuple[str, list[str], list[str]]:
+    """What shows code here: its name, how it opens a file in a new window, and in the window that is in front."""
+    if path := program("code"):
+        return "VS Code", [path, "--new-window"], [path, "--reuse-window"]
+    return "Notepad", ["notepad.exe"], []
+
+
 def writer() -> str:
     """The kind of document that something here can open: Word, LibreOffice, or at least Notepad."""
     return "rtf" if program("winword") else "fodt" if program("soffice") else "txt"

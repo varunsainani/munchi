@@ -129,6 +129,27 @@ async def test_an_app_with_only_one_window_is_not_called_new(laptop, monkeypatch
     assert text == "Slack opened no second window. The one that was open is in front." and not last(laptop, "result")["ok"] and laptop.desktop.active().id == old.id
 
 
+@pytest.mark.parametrize("own_window", [True, False])
+@pytest.mark.parametrize("open_already", [True, False])
+async def test_a_new_sheet_in_excel_comes_with_a_key(laptop, monkeypatch, open_already, own_window):
+    laptop.has(*WINDOWS_LAPTOP)
+    monkeypatch.setattr(App, "file", property(lambda self: "excel" if self.name == "Excel" else ""), raising=False)
+    monkeypatch.setattr(host, "NEW_BY_KEYS", {"excel": "ctrl+n"})
+    desk = laptop.desktop
+
+    def keys(which):
+        assert which == "ctrl+n" and desk.active().app == "excel"
+        if not own_window:
+            desk.close(desk.active().id)
+        desk.add("Book1 - Excel", "excel")
+
+    desk.keys = keys
+    if open_already:
+        desk.add("Excel", "excel")
+    assert await do(laptop, "open a new Excel sheet", ("open_app", {"name": "Excel"})) == "A new Excel window is open"
+    assert desk.active().title == "Book1 - Excel" and len(laptop.started) == (not open_already)
+
+
 async def test_the_picture_at_the_start_is_not_the_window(laptop):
     """Word shows a picture without a frame first. It goes away, and then the real window comes."""
     laptop.has(*WINDOWS_LAPTOP)

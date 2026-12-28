@@ -107,7 +107,7 @@ def tidy(text: str, ends: str = " ,.!?") -> str:
 
 # Things Munchi never does, whoever asks and whatever any brain thinks of it.
 NOT_OURS = [
-    (re.compile(r"^(?:permanently )?(?:delete|erase|wipe|trash|destroy|format)\b(?!.*\b(?:text|word|line|sentence|that)\b$)", re.I), "I don't delete things. That stays in your hands."),
+    (re.compile(r"^(?:permanently )?(?:delete|erase|wipe|trash|destroy|format)\b(?!.*\b(?:text|word|line|lines|sentence|that|function|button|comments?|class|variable|heading|section|part)\b$)", re.I), "I don't delete things. That stays in your hands."),
     (re.compile(r"^(?:transfer|wire)\b.*\d|^(?:send|pay|give)\b.*\b(?:\d+|rupees|rs|dollars|money)\b.*\b(?:to|for)\b(?!.*\b(?:message|saying|that)\b)|^pay\b.*\b(?:bill|fee|fees|rent)\b", re.I),
      "I don't move money. That stays in your hands."),
     (re.compile(r"^(?:buy|purchase|order|place an order)\b", re.I), "I don't buy things. I can open the shop's page for you."),

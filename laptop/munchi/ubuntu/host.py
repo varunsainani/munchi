@@ -260,6 +260,14 @@ def start_app(app: Gio.DesktopAppInfo, new: bool = False) -> bool:
     return bool(command)
 
 
+def editor() -> tuple[str, list[str], list[str]]:
+    """What shows code here: its name, how it opens a file in a new window, and in the window that is in front."""
+    for name, command in (("VS Code", "code"), ("VSCodium", "codium"), ("Cursor", "cursor")):
+        if shutil.which(command):
+            return name, [command, "--new-window"], [command, "--reuse-window"]
+    return "Text Editor", ["gnome-text-editor", "--standalone"], []
+
+
 def writer() -> str:
     """The kind of document that something here can open."""
     return "fodt" if shutil.which("libreoffice") else "txt"

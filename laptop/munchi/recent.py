@@ -23,6 +23,7 @@ KIND_WORDS = {
     "app": ("app", "application", "program"),
     "document": ("document", "letter", "application letter", "note", "file", "leave application"),
     "file": ("file", "document", "pdf"),
+    "code": ("code", "program", "script", "code file", "python file", "vs code"),
 }
 
 

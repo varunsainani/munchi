@@ -515,10 +515,20 @@ class Runner:
 OPENS = ("open_website", "search", "search_site", "play_video", "play_more", "open_app", "open_chrome_profile", "open_file", "open_again")
 
 
+OPENED_BY_ITSELF = re.compile(r"\b(?:code|vs ?code|visual studio|codium|cursor|word|writer|libreoffice|text editor|notepad)\b|^this$", re.I)
+
+
 def as_meant(calls: list[tuple[str, dict]], words: str) -> list[tuple[str, dict]]:
     """Brains often answer "open a new blank window" with the window that is open already, or with a tab."""
     from .actions.apps import WANTS_NEW
+    from .actions.code import A_LETTER, CODE_WORDS
 
+    names = [name for name, _ in calls]
+    if "write_document" in names and "write_code" not in names and CODE_WORDS.search(words) and not A_LETTER.search(words):
+        calls = [("write_code", {"task": words}) if name == "write_document" else (name, args) for name, args in calls]
+    if any(name in ("write_code", "write_document") for name, _ in calls):  # these open their program themselves
+        calls = [call for call in calls if call[0] not in ("open_app", "type_text", "shortcut") or (call[0] == "open_app" and not OPENED_BY_ITSELF.search(str(call[1].get("name", ""))))]
+        return calls
     opens = [args for name, args in calls if name == "open_app"]
     if WANTS_NEW.search(words):
         if not opens and not re.search(r"\btab\b", words, re.I):

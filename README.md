@@ -24,6 +24,8 @@ The phone and the laptop can be on different networks. A USB cable also works, w
 | Your own Chrome | "Open YouTube in my work profile", "open my work profile" |
 | Follow-ups | "Pause it", "play another one", "put it on the left", "tell him I'm outside", "open that in my work profile", "close everything you opened" |
 | Anything on the screen | "Open Wikipedia and find the page about Lahore", "what does this page say about food", "click Compose", "open the calculator and work out 45 times 12" |
+| Code | "Write a Python program that asks for marks and prints the grade", "make a web page for my tea shop", "add a search box", "show it in Chrome", "undo that" |
+| New windows | "Open a new Word document", "open a new blank window", "open another terminal" |
 | Control | "Stop", "undo that", "try again", "pause the video" |
 
 **Several at once.** Keep talking while Munchi works: "play lofi music", "send a message to Zohaib", "open Wikipedia". Web pages and quiet jobs run side by side. Typing and windows wait their turn, so nothing lands in the wrong place.
@@ -34,6 +36,8 @@ Tap once and talk. Munchi keeps listening while it works, so you can say the nex
 
 Pages open as tabs in one Chrome window of its own, and your windows are left alone. A second window only comes when you ask for a window or for one side of the screen. It presses things by name, or by looking at the screen: "click the red bag", "open the first news story". "That tab", "it" and "everything you opened" mean what Munchi opened.
 
+**Code.** Munchi writes code into files of its own in `Documents/Munchi/code` and shows them in VS Code, or in the text editor if VS Code isn't there. It never changes your other files. It doesn't start programs either: press the play button in VS Code. Web pages it can show in Chrome.
+
 ## How it stays safe
 
 - **Only your phone.** Munchi takes commands only from a phone that was paired with this laptop. Whoever holds it can speak, with nothing to set up.
@@ -43,7 +47,7 @@ Pages open as tabs in one Chrome window of its own, and your windows are left al
 - **Messages go to the right person, once.** In Slack and Gmail, Munchi opens the chat, checks who it is with, shows the message and counts down four seconds (`SEND_DELAY`). Say "stop" or "don't send it" to keep it back. The count stands still while somebody speaks. An unfinished message of yours is never touched. For an email to somebody new it looks in your Google Contacts, or you say the address.
 - **You can always stop it.** Say "stop" or tap "Stop task" for the task, move the mouse to take the screen back, and tap the button or say "stop listening" to end the listening.
 - **Sealed.** Everything between the phone and the laptop is encrypted with a key that only those two hold.
-- **What leaves the laptop.** With a Gemini key, the phone's sound goes to Google's live voice service from the tap that starts listening until the tap that ends it, together with the names of your contacts, the titles of your open windows and what Munchi did last. If that service is away, each sentence goes to Groq or Google on its own. When you ask about the screen, a picture of it and the text of the window in front go to Google. `LIVE=no`, `SEE_SCREEN=no` and `HEAR_ONLINE=no` in the settings turn these off one by one; with the last one all sound stays on the laptop. Free keys may allow the provider to use what is sent to improve its services.
+- **What leaves the laptop.** With a Gemini key, the phone's sound goes to Google's live voice service from the tap that starts listening until the tap that ends it, together with the names of your contacts and your apps, the titles of your open windows and what Munchi did last. When you ask for a change to code that Munchi wrote, that file goes along. If that service is away, each sentence goes to Groq or Google on its own. When you ask about the screen, a picture of it and the text of the window in front go to Google. `LIVE=no`, `SEE_SCREEN=no` and `HEAR_ONLINE=no` in the settings turn these off one by one; with the last one all sound stays on the laptop. Free keys may allow the provider to use what is sent to improve its services.
 
 ## Windows
 

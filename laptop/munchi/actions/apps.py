@@ -133,21 +133,28 @@ async def bring_up(ctx, app, new: bool = False) -> int:
     if open_now and not new:
         await _bring(ctx, open_now[0].id, app.get_name())
         return open_now[0].id
-    before = {w.id for w in ctx.desktop.windows()}
+    if new and (keys := host.NEW_BY_KEYS.get(getattr(app, "file", ""))):
+        return await _new_by_keys(ctx, app, open_now[0].id if open_now else await bring_up(ctx, app), keys)
+    before = ctx.open_windows()
     sure = host.start_app(app, new=True) if new else host.start_app(app)
-    if not open_now:
-        window = await _fresh_window(ctx, app, before)
-        if new and (keys := host.NEW_BY_KEYS.get(getattr(app, "file", ""))):  # its first page shows templates
-            ctx.desktop.keys(keys)
-        return window
     try:
-        return await _fresh_window(ctx, app, before, 40 if sure else 6)
+        return await _fresh_window(ctx, app, before, 40 if sure or not open_now else 6)
     except Failed:
+        if not open_now:
+            raise
         await _bring(ctx, open_now[0].id, app.get_name())
-        if keys := host.NEW_BY_KEYS.get(getattr(app, "file", "")):
-            ctx.desktop.keys(keys)
-            return await _fresh_window(ctx, app, before, 15)
         raise Failed(f"{app.get_name()} opened no second window. The one that was open is in front.") from None
+
+
+async def _new_by_keys(ctx, app, window: int, keys: str) -> int:
+    """Excel starts with a page of templates. The empty sheet comes with a key, in a window of its own or in place of that page."""
+    await _bring(ctx, window, app.get_name())
+    before = {(w.id, w.title) for w in ctx.desktop.windows()}
+    ctx.desktop.keys(keys)
+    fresh = lambda: [w for w in windows_of(ctx, app) if (w.id, w.title) not in before]  # noqa: E731
+    await ctx.wait_until(fresh, f"a new page in {app.get_name()}", 12)
+    ctx.desktop.activate(fresh()[0].id)
+    return fresh()[0].id
 
 
 async def _bring(ctx, window: int, name: str) -> None:
@@ -212,7 +219,7 @@ async def open_app(ctx, name: str, new: str = "no") -> str:
         before = ctx.open_windows()
         window = await bring_up(ctx, app, True) if another else await bring_up(ctx, app)
         ctx.recent.add("app", app.get_name(), window, was_open=window in before)
-    if window in before:
+    if window in before and not another:
         return f"{app.get_name()} was already open, so I brought it forward"
     return f"A new {app.get_name()} window is open" if another else f"{app.get_name()} is open"
 
@@ -408,6 +415,16 @@ async def shortcut(ctx, what: str) -> str:
     return f"{name.capitalize()}: done"
 
 
+def open_path(path: Path) -> None:
+    """With the program Windows or Ubuntu has for it. Code opens in the editor, because on Windows opening a script means starting it."""
+    from .code import KINDS
+
+    if path.is_file() and path.suffix.lower().lstrip(".") in KINDS - {"html", "htm", "csv", "txt", "md", "xml"}:
+        launch(*host.editor()[1], str(path))
+    else:
+        launch("xdg-open", str(path))
+
+
 PLACES = ("Documents", "Downloads", "Desktop", "Pictures", "Videos", "Music")
 
 
@@ -444,7 +461,7 @@ async def open_file(ctx, name: str) -> str:
             ctx.desktop.activate(shown[0].id)
             return f"{path.name} was already open"
         before = {(w.id, w.title) for w in ctx.desktop.windows()}
-        launch("xdg-open", str(path))
+        open_path(path)
         opened = lambda: [w for w in ctx.desktop.windows() if (w.id, w.title) not in before]  # noqa: E731
         await ctx.wait_until(opened, f"{path.name} to open", 40)
         ctx.recent.add("file", path.name, opened()[0].id, path=str(path))

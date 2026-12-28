@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
 import httpx
@@ -409,7 +410,7 @@ async def _play(ctx, video: tuple[str, str], query: str, profile: str, seen: lis
 )
 async def open_again(ctx, what: str = "", profile: str = "") -> str:
     kinds = next((kind for kind, words in KIND_WORDS.items() if what.lower().removeprefix("the ") in words), None)
-    last = (ctx.recent.named(what) if what and not kinds else None) or ctx.recent.last(*([kinds] if kinds else ["video", "site", "app", "file", "document"]))
+    last = (ctx.recent.named(what) if what and not kinds else None) or ctx.recent.last(*([kinds] if kinds else ["video", "site", "app", "file", "document", "code"]))
     if not last:
         raise Failed("I haven't opened anything yet.")
     if last.window in ctx.open_windows() and not profile:  # it was never closed, so bring it back
@@ -423,9 +424,11 @@ async def open_again(ctx, what: str = "", profile: str = "") -> str:
         from .apps import open_app
 
         return await open_app(ctx, last.name)
-    if last.kind in ("file", "document"):
+    if last.kind in ("file", "document", "code"):
+        from .apps import open_path
+
         async with ctx.step(f"Open {last.name}"):
-            launch("xdg-open", last.details["path"])
+            open_path(Path(last.details["path"]))
         return f"{last.name} is open"
     where = usual(ctx, profile) or last.details.get("profile", "")
     chosen = await pick_profile(ctx, where) if where else None
